@@ -1,0 +1,11 @@
+# File bien dich
+bin/
+
+# Anh tam / anh ket qua sinh ra khi chay (tao lai duoc bat ky luc nao)
+tmp/
+data/
+output/
+
+# File tam khac
+*.bak
+*.zip
