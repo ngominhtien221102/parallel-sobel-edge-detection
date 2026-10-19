@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sobel — tuần tự rồi song song</title>
+<style>
+  html { color-scheme: light; background: #fff; }
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; background: #fff; color: #1c1c1c; line-height: 1.45; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.3rem; }
+  .lead, .hint { color: #444; margin-top: 0; }
+  label { display: block; margin-top: 14px; }
+  input[type="number"] { width: 5rem; margin-left: 8px; }
+  button { margin: 12px 8px 0 0; padding: 8px 14px; }
+  #preview { display: none; max-width: 100%; margin-top: 12px; background: #eee; }
+  #status { min-height: 1.4em; font-weight: 600; }
+  table { border-collapse: collapse; margin-top: 8px; }
+  th, td { border-bottom: 1px solid #ccc; padding: 4px 14px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .outs { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
+  figure { margin: 0; flex: 1 1 280px; }
+  canvas { max-width: 100%; height: auto; background: #111; }
+  figcaption { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<h1>Phát hiện biên Sobel</h1>
+<p class="lead">Chọn một ảnh, nhập số lần lặp, rồi bấm Chạy. Máy tính bản tuần tự trước. Xong hết lần tuần tự mới chạy bản song song.</p>
+
+<label>Ảnh<input id="file" type="file" accept="image/*"></label>
+<button type="button" id="sample">Dùng ảnh mèo của project</button>
+<p id="meta"></p>
+<img id="preview" alt="Ảnh đã chọn">
+
+<label>Số lần lặp<input id="repeats" type="number" min="1" max="20" value="5"></label>
+<label>Số phần chia song song<input id="parts" type="number" min="1" max="16" value="4"></label>
+<p class="hint">Ảnh bị cắt theo hàng. Mỗi phần giữ thêm một hàng phía trên và một hàng phía dưới, giống bản MPI. Phần song song chạy bằng luồng của trình duyệt, trên Windows và macOS đều được.</p>
+
+<button type="button" id="run" disabled>Chạy</button>
+<p id="status" aria-live="polite"></p>
+
+<table id="times" hidden>
+  <thead>
+    <tr><th>Lần</th><th>Tuần tự (ms)</th><th>Song song (ms)</th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+<p id="summary"></p>
+<div class="outs" id="outs" hidden>
+  <figure>
+    <figcaption>Ảnh biên tuần tự</figcaption>
+    <canvas id="out-seq"></canvas>
+  </figure>
+  <figure>
+    <figcaption>Ảnh biên song song</figcaption>
+    <canvas id="out-par"></canvas>
+  </figure>
+</div>
+
+<script src="sobel.js"></script>
+<script>
+const fileInput = document.getElementById("file");
+const sampleBtn = document.getElementById("sample");
+const preview = document.getElementById("preview");
+const meta = document.getElementById("meta");
+const runBtn = document.getElementById("run");
+const statusEl = document.getElementById("status");
+const table = document.getElementById("times");
+const tbody = table.querySelector("tbody");
+const summary = document.getElementById("summary");
+const canvasSeq = document.getElementById("out-seq");
+const canvasPar = document.getElementById("out-par");
+
+let gray = null;
+let width = 0;
+let height = 0;
+let busy = false;
+
+function paint() {
+  return new Promise(function (resolve) { requestAnimationFrame(function () { resolve(); }); });
+}
+
+function readNumber(id, fallback) {
+  const el = document.getElementById(id);
+  let n = Math.round(Number(el.value));
+  if (!Number.isFinite(n)) n = fallback;
+  n = Math.min(Number(el.max), Math.max(Number(el.min), n));
+  el.value = String(n);
+  return n;
+}
+
+function mean(xs) {
+  return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length;
+}
+
+function fmt(ms) {
+  return ms.toFixed(1);
+}
+
+function drawEdge(canvas, edge) {
+  document.getElementById("outs").hidden = false;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(width, height);
+  for (let i = 0; i < edge.length; i++) {
+    const g = edge[i];
+    const o = i * 4;
+    image.data[o] = g;
+    image.data[o + 1] = g;
+    image.data[o + 2] = g;
+    image.data[o + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
+function renderTable(seqTimes, parTimes, repeats) {
+  tbody.innerHTML = "";
+  for (let i = 0; i < repeats; i++) {
+    const tr = document.createElement("tr");
+    const seq = seqTimes[i];
+    const par = parTimes[i];
+    tr.innerHTML = "<td>" + (i + 1) + "</td><td>" +
+      (seq == null ? "—" : fmt(seq)) + "</td><td>" +
+      (par == null ? "—" : fmt(par)) + "</td>";
+    tbody.appendChild(tr);
+  }
+  table.hidden = false;
+}
+
+function setImage(img, label) {
+  width = img.naturalWidth;
+  height = img.naturalHeight;
+  preview.src = img.src;
+  preview.style.display = "block";
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  gray = Sobel.toGray(ctx.getImageData(0, 0, width, height).data, width * height);
+  meta.textContent = label + " — " + width + " × " + height + " pixel. Ảnh màu được đổi thành xám trước khi tính.";
+  runBtn.disabled = false;
+  summary.textContent = "";
+  statusEl.textContent = "";
+}
+
+function loadUrl(url, label) {
+  statusEl.textContent = "Đang mở ảnh…";
+  const img = new Image();
+  img.onload = function () { setImage(img, label); statusEl.textContent = ""; };
+  img.onerror = function () { statusEl.textContent = "Không mở được ảnh. Hãy chọn file trên máy."; };
+  img.src = url;
+}
+
+fileInput.addEventListener("change", function () {
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) return;
+  loadUrl(URL.createObjectURL(file), file.name);
+});
+
+sampleBtn.addEventListener("click", function () {
+  loadUrl("../images/cat.jpg", "images/cat.jpg");
+});
+
+runBtn.addEventListener("click", async function () {
+  if (busy || !gray) return;
+  const repeats = readNumber("repeats", 5);
+  const partCount = readNumber("parts", 4);
+  busy = true;
+  runBtn.disabled = true;
+  summary.textContent = "";
+  const seqTimes = [];
+  const parTimes = [];
+  renderTable(seqTimes, parTimes, repeats);
+
+  statusEl.textContent = "Tuần tự: lần chạy thử, không tính giờ.";
+  await paint();
+  Sobel.sequential(gray, width, height);
+  let edgeSeq = null;
+
+  for (let i = 0; i < repeats; i++) {
+    statusEl.textContent = "Tuần tự: lần " + (i + 1) + "/" + repeats + ".";
+    await paint();
+    const t0 = performance.now();
+    edgeSeq = Sobel.sequential(gray, width, height);
+    seqTimes.push(performance.now() - t0);
+    renderTable(seqTimes, parTimes, repeats);
+  }
+  drawEdge(canvasSeq, edgeSeq);
+
+  statusEl.textContent = "Song song: lần chạy thử, không tính giờ.";
+  await paint();
+  const parallel = new Sobel.Parallel(partCount);
+  let edgePar = null;
+  try {
+    await parallel.run(gray, width, height);
+    for (let i = 0; i < repeats; i++) {
+      statusEl.textContent = "Song song: lần " + (i + 1) + "/" + repeats + ".";
+      await paint();
+      const t0 = performance.now();
+      edgePar = await parallel.run(gray, width, height);
+      parTimes.push(performance.now() - t0);
+      renderTable(seqTimes, parTimes, repeats);
+    }
+  } catch (err) {
+    statusEl.textContent = "Lỗi khi chạy song song.";
+    console.error(err);
+  } finally {
+    parallel.close();
+  }
+
+  if (edgePar) {
+    drawEdge(canvasPar, edgePar);
+    let diff = 0;
+    for (let i = 0; i < edgeSeq.length; i++) if (edgeSeq[i] !== edgePar[i]) diff++;
+    summary.textContent =
+      "Trung bình tuần tự: " + fmt(mean(seqTimes)) + " ms. " +
+      "Trung bình song song: " + fmt(mean(parTimes)) + " ms. " +
+      "Hai ảnh khác nhau " + diff + " pixel.";
+    statusEl.textContent = "Xong.";
+  }
+  busy = false;
+  runBtn.disabled = false;
+});
+</script>
+</body>
+</html>
