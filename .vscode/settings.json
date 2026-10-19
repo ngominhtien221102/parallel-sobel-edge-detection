@@ -1,0 +1,6 @@
+{
+    // Project viet bang C: coi file .h la C (mac dinh VS Code coi .h la C++)
+    "files.associations": {
+        "*.h": "c"
+    }
+}

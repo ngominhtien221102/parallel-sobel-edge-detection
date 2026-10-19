@@ -2,6 +2,7 @@
 //
 // Bien dich:  gcc -O2 -Iinclude src/sobel_seq.c -o bin/sobel_seq -lm
 // Chay:       ./bin/sobel_seq input.pgm output.pgm [so_lan_lap]
+#define _POSIX_C_SOURCE 199309L   // de dung clock_gettime() / CLOCK_MONOTONIC (dong ho do thoi gian)
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
