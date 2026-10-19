@@ -1,14 +1,14 @@
 #!/bin/bash
-# benchmark_cpu.sh - Do Sequential + MPI tren may ca nhan (WSL), ghi ket qua vao results/cpu.csv
+# benchmark.sh - Do Sequential + MPI tren may ca nhan (WSL), ghi ket qua vao results/benchmark.csv
 # Anh dau vao: anh meo images/cat.pgm, duoc phong to/thu nho ra nhieu kich thuoc.
 #
-# Cach dung:  bash scripts/benchmark_cpu.sh
-# Doi cau hinh (tuy chon):  SIZES="1024 8192" PROCS="1 2 4 8" bash scripts/benchmark_cpu.sh
+# Cach dung:  bash scripts/benchmark.sh
+# Doi cau hinh (tuy chon):  SIZES="1024 8192" PROCS="1 2 4 8" bash scripts/benchmark.sh
 
 SIZES=${SIZES:-"1024 2048 4096 8192"}   # kich thuoc anh vuong N x N
 PROCS=${PROCS:-"1 2 4 6 8 12"}          # so process MPI
 REPEATS=10                              # so lan lap de lay thoi gian trung binh
-CSV=results/cpu.csv
+CSV=results/benchmark.csv
 
 cd "$(dirname "$0")/.."       # chuyen ve thu muc goc cua project
 make all || exit 1

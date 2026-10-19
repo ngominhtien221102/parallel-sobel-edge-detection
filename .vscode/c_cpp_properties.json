@@ -5,13 +5,11 @@
             "name": "Linux",
             "compilerPath": "/usr/bin/gcc",
             "cStandard": "gnu17",
-            "cppStandard": "c++17",
             "intelliSenseMode": "linux-gcc-x64",
             "includePath": [
                 "${workspaceFolder}/include",
                 "/usr/lib/x86_64-linux-gnu/openmpi/include",
-                "/usr/lib/x86_64-linux-gnu/openmpi/include/openmpi",
-                "${workspaceFolder}/.vscode/cuda-stub"
+                "/usr/lib/x86_64-linux-gnu/openmpi/include/openmpi"
             ]
         }
     ]

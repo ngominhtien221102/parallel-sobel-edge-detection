@@ -1,25 +1,23 @@
-# Parallel Image Edge Detection Using MPI and CUDA
-**Phát hiện biên ảnh song song sử dụng MPI và CUDA** – Môn Lập trình song song và phân tán, SoICT – HUST
+# Parallel Image Edge Detection Using MPI
+**Phát hiện biên ảnh song song sử dụng MPI** – Môn Lập trình song song và phân tán, SoICT – HUST
 
 | Phiên bản | File | Chạy ở đâu |
 |---|---|---|
 | 1. Sequential (C) | `src/sobel_seq.c` | Máy cá nhân (WSL Ubuntu) |
 | 2. Parallel MPI (C + MPI) | `src/sobel_mpi.c` | Máy cá nhân (WSL Ubuntu, Open MPI) |
-| 3. Parallel CUDA (CUDA C) | `src/sobel_cuda.cu` | Google Colab (GPU T4) |
 
-Cả 3 phiên bản gọi **cùng một hàm `sobel_pixel()`** nên kết quả phải giống nhau từng pixel.
+Cả 2 phiên bản gọi **cùng một hàm `sobel_pixel()`** nên kết quả phải giống nhau từng pixel.
 
 ## 1. Cấu trúc thư mục
 
 ```
 SobelEdgeDetection/
 ├── include/
-│   ├── sobel.h          # thuật toán Sobel: get_pixel() + sobel_pixel() (dùng cho cả CPU và GPU)
+│   ├── sobel.h          # thuật toán Sobel: get_pixel() + sobel_pixel()
 │   └── image_io.h       # đọc/ghi ảnh PGM: read_pgm(), write_pgm()
 ├── src/
 │   ├── sobel_seq.c      # Phiên bản 1: tuần tự
-│   ├── sobel_mpi.c      # Phiên bản 2: MPI
-│   └── sobel_cuda.cu    # Phiên bản 3: CUDA (kernel naive + kernel shared memory)
+│   └── sobel_mpi.c      # Phiên bản 2: MPI
 ├── images/
 │   ├── cat.jpg          # ảnh mèo gốc (Wikimedia Commons, file Cat03.jpg)
 │   └── cat.pgm          # ảnh mèo dạng xám PGM - ảnh đầu vào của project
@@ -27,11 +25,10 @@ SobelEdgeDetection/
 │   ├── resize.c         # phóng to / thu nhỏ ảnh để tạo nhiều kích thước cho benchmark
 │   └── compare.c        # so sánh 2 ảnh từng pixel (kiểm tra tính đúng)
 ├── scripts/
-│   ├── benchmark_cpu.sh # đo Sequential + MPI  -> results/cpu.csv
-│   ├── benchmark_gpu.sh # đo Sequential + CUDA -> results/gpu.csv (trên Colab)
+│   ├── benchmark.sh     # đo Sequential + MPI -> results/benchmark.csv
 │   ├── analyze.py       # tính Speedup, Efficiency, Overhead, vẽ biểu đồ
 │   └── convert.py       # đổi ảnh JPG/PNG <-> PGM
-├── colab/Sobel_CUDA_Colab.ipynb   # notebook chạy CUDA trên Colab
+├── results/benchmark.csv  # kết quả benchmark trên máy cá nhân
 └── Makefile
 ```
 
@@ -43,7 +40,7 @@ Muốn xem ảnh thì đổi sang PNG: `python scripts/convert.py output/cat_edg
 
 **Ảnh đầu vào**: ảnh mèo `images/cat.pgm` (1600×1598). Khi benchmark, `resize` phóng ảnh mèo lên
 1024², 2048², 4096², 8192² (strong scaling) và 2048 × (1024·p) (weak scaling). Các ảnh này và ảnh kết quả
-của benchmark chỉ là ảnh tạm, nằm trong `tmp/` và tự xóa khi benchmark chạy xong (kết quả lưu trong `results/*.csv`).
+của benchmark chỉ là ảnh tạm, nằm trong `tmp/` và tự xóa khi benchmark chạy xong (kết quả lưu trong `results/benchmark.csv`).
 Nguồn ảnh: Wikimedia Commons, file `Cat03.jpg` – ghi nguồn khi đưa vào báo cáo.
 
 ## 2. Thuật toán Sobel
@@ -59,11 +56,10 @@ Trong `include/sobel.h`:
 - `sobel_pixel(img, W, H, x, y)`: duyệt lân cận 3×3, nhân với Gx và Gy, trả về độ lớn biên.
 
 Mỗi pixel đầu ra chỉ phụ thuộc vào 3×3 pixel đầu vào xung quanh → các pixel **độc lập nhau**,
-nên có thể chia cho nhiều process (MPI) hoặc nhiều thread (CUDA) tính đồng thời.
+nên có thể chia cho nhiều process MPI tính đồng thời.
 
-## 3. Thiết kế song song
+## 3. Thiết kế song song với MPI: chia ảnh theo hàng + trao đổi hàng ghost
 
-### 3.1 MPI: chia ảnh theo hàng + trao đổi hàng ghost
 Giống bài `Heat1D_Boundary_MPI`, nhưng mỗi "điểm" là một hàng ảnh.
 
 ```
@@ -85,16 +81,7 @@ Giống bài `Heat1D_Boundary_MPI`, nhưng mỗi "điểm" là một hàng ảnh
 
 Thời gian từng pha đo bằng `MPI_Wtime`, lấy **MAX** trên các process (process chậm nhất quyết định).
 
-### 3.2 CUDA: mỗi thread tính 1 pixel
-- Block 16×16 thread, grid `(⌈W/16⌉, ⌈H/16⌉)` block phủ kín ảnh.
-- **`sobel_naive`**: mỗi thread gọi `sobel_pixel()` trực tiếp trên ảnh trong global memory.
-- **`sobel_shared`**: cả block nạp trước vùng 18×18 pixel (16×16 + viền 1 pixel) vào **shared memory**,
-  `__syncthreads()`, rồi mỗi thread gọi `sobel_pixel()` trên vùng đó → ít truy cập global memory hơn.
-- Đo bằng `cudaEvent`: **H2D** (copy CPU→GPU) + **Kernel** + **D2H** (copy GPU→CPU).
-
-## 4. Cách chạy
-
-### 4.1 Sequential + MPI trên máy (WSL Ubuntu)
+## 4. Cách chạy (WSL Ubuntu)
 
 ```bash
 cd "/mnt/d/SOICT/Parallel Distributed Prog - Master 20261/Practice/SobelEdgeDetection"
@@ -110,35 +97,30 @@ Số `10` là số lần lặp để lấy thời gian trung bình. Chạy nhi�
 Benchmark đầy đủ (ảnh 1024² → 8192², 1/2/4/6/8/12 process, cả weak scaling):
 
 ```bash
-bash scripts/benchmark_cpu.sh
-python3 scripts/analyze.py results/cpu.csv
+bash scripts/benchmark.sh
+python3 scripts/analyze.py results/benchmark.csv
 ```
 
 Muốn chạy nhanh với ít cấu hình hơn (khoảng 2 phút):
 
 ```bash
-SIZES="1024 8192" PROCS="1 2 4 8" bash scripts/benchmark_cpu.sh
+SIZES="1024 8192" PROCS="1 2 4 8" bash scripts/benchmark.sh
 ```
-
-### 4.2 CUDA trên Google Colab
-1. Mở colab.research.google.com → **File → Upload notebook** → chọn `colab/Sobel_CUDA_Colab.ipynb`.
-2. **Runtime → Change runtime type → T4 GPU**.
-3. Chạy lần lượt các ô; ở ô "Tải mã nguồn" chọn file `SobelEdgeDetection.zip` (nén cả thư mục này).
 
 ## 5. Các chỉ số đánh giá
 
 | Chỉ số | Công thức | Ý nghĩa |
 |---|---|---|
 | Execution Time | T (ms), trung bình nhiều lần chạy | không tính đọc/ghi file |
-| Speedup | S(p) = T_seq / T_par(p) | nhanh hơn bản tuần tự bao nhiêu lần |
+| Speedup | S(p) = T_seq / T_mpi(p) | nhanh hơn bản tuần tự bao nhiêu lần |
 | Efficiency | E(p) = S(p) / p | mức tận dụng p process (lý tưởng 100%) |
 | Scalability | strong: ảnh cố định, tăng p; weak: E = T(1) / T(p), mỗi process xử lý cùng số pixel | khả năng mở rộng |
-| Overhead | MPI: T_total − T_compute (Scatter + Halo + Gather); CUDA: thời gian copy CPU↔GPU | chi phí của việc song song hóa |
+| Overhead | T_total − T_compute = Scatter + Halo + Gather | chi phí của việc song song hóa |
 | Correctness | `compare`: số pixel khác so với bản tuần tự (phải bằng 0) | kết quả đúng |
 
 ## 6. Kết quả trên máy cá nhân (i7-10750H, 6 nhân / 12 luồng, WSL2)
 
-Một lần chạy `benchmark_cpu.sh` với ảnh mèo (đầy đủ trong `results/cpu.csv`). Ảnh 8192×8192, T_seq = 1198 ms:
+Một lần chạy `benchmark.sh` với ảnh mèo (đầy đủ trong `results/benchmark.csv`). Ảnh 8192×8192, T_seq = 1198 ms:
 
 | p | T_mpi (ms) | Compute | Overhead | Speedup | Efficiency |
 |---|---|---|---|---|---|
@@ -163,14 +145,12 @@ Nhận xét:
 - **p = 12 > 6 nhân vật lý**: hyper-threading gần như không giúp thêm, và với ảnh nhỏ còn chậm hơn bản tuần tự.
 - Laptop dao động khoảng ±10% giữa các lần đo → khi lấy số cho báo cáo nên cắm sạc, tắt ứng dụng khác
   và chạy benchmark 2–3 lần.
-- Trên GPU (Colab), kernel rất nhanh; thời gian **copy CPU↔GPU chiếm phần lớn** → Speedup "chỉ kernel"
-  cao hơn nhiều so với Speedup "tính cả copy" (xem `results/gpu.csv` sau khi chạy notebook).
 
 ## 7. Gợi ý bố cục báo cáo
 1. Giới thiệu bài toán phát hiện biên, thuật toán Sobel.
 2. Phân tích khả năng song song: phụ thuộc dữ liệu 3×3, vì sao cần hàng ghost.
-3. Thiết kế 3 phiên bản (mục 3 + sơ đồ).
-4. Môi trường thực nghiệm (CPU, GPU, phiên bản MPI/CUDA, kích thước ảnh).
-5. Kết quả: bảng thời gian, biểu đồ Speedup/Efficiency, weak scaling, so sánh 2 kernel CUDA.
+3. Thiết kế 2 phiên bản: tuần tự và MPI (mục 3 + sơ đồ).
+4. Môi trường thực nghiệm (CPU, số nhân, phiên bản Open MPI, kích thước ảnh).
+5. Kết quả: bảng thời gian, biểu đồ Speedup/Efficiency, phân rã thời gian từng pha, weak scaling.
 6. Đánh giá Overhead và tính đúng (0 pixel sai lệch).
-7. Kết luận và hướng phát triển (chia khối 2D, chồng lấp truyền thông và tính toán, CUDA streams, MPI + CUDA).
+7. Kết luận và hướng phát triển (chia khối 2D, chồng lấp truyền thông và tính toán, chạy trên nhiều máy).
