@@ -1,0 +1,100 @@
+\section{Bản MPI chạy như thế nào}
+\label{sec:mpi}
+
+Bản MPI là \texttt{src/sobel\_mpi.c}. Cùng hàm \texttt{sobel\_pixel} với bản tuần tự. Việc khác là ảnh được cắt theo hàng, mỗi process giữ một dải, và hai dải kề nhau trao cho nhau đúng một hàng.
+
+Lệnh chạy với 4 process là
+\begin{lstlisting}[language=sh,numbers=none]
+mpirun -np 4 ./bin/sobel_mpi input.pgm output.pgm 10
+\end{lstlisting}
+Mọi process chạy cùng một chương trình. Biến \texttt{Rank} là số thứ tự của process, từ 0 đến \(P-1\). Biến \texttt{NP} trong code là \(P\), số process. Chỉ rank 0 đọc file vào và ghi file ra.
+
+\subsection{Vì sao phải có hàng ghost}
+
+Pixel ở hàng cuối của một dải cần hàng ngay bên dưới. Hàng đó thuộc process phía dưới. Pixel ở hàng đầu của dải cần hàng ngay bên trên. Hàng đó thuộc process phía trên. Mỗi process vì vậy giữ thêm hai hàng phụ, gọi là hàng ghost:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Vị trí trong mảng \texttt{local} & Nội dung \\
+\midrule
+Hàng 0 & Ghost trên: hàng cuối của process phía trên \\
+Hàng 1 đến hàng \(r\) & \(r\) hàng mà process này sở hữu \\
+Hàng \(r+1\) & Ghost dưới: hàng đầu của process phía dưới \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Rank 0 không có process phía trên. Ghost trên của nó là bản sao hàng sở hữu đầu tiên. Rank cuối không có process phía dưới. Ghost dưới của nó là bản sao hàng sở hữu cuối cùng. Đó là cùng một quy tắc với \texttt{get\_pixel}: thiếu pixel thì dùng pixel mép.
+
+\subsection{Chia hàng}
+
+Rank \(p\) nhận số hàng
+\begin{equation}
+\label{eq:rows}
+r_p=\lfloor H/P\rfloor+
+\begin{cases}
+1 & \text{nếu } p<H \bmod P,\\
+0 & \text{nếu không}.
+\end{cases}
+\end{equation}
+Những rank đầu nhận hàng dư. Listing~\ref{lst:rows} là đúng dòng trong code. \(W\) nhân vào sau, vì mỗi hàng có \(W\) byte.
+
+\begin{lstlisting}[caption={Số hàng của rank \texttt{p}.},label={lst:rows}]
+int rows_p = H / NP + (p < H % NP ? 1 : 0);
+counts[p] = rows_p * W;
+\end{lstlisting}
+
+Một ảnh 8 hàng, 2 process, là ví dụ của công thức chứ không phải một lần đo. \(8/2=4\) và \(8 \bmod 2=0\), nên mỗi rank nhận 4 hàng. Rank 0 giữ hàng 0--3 của ảnh. Rank 1 giữ hàng 4--7. Với ảnh cao 8{,}192 pixel và 12 process, \(\lfloor 8192/12\rfloor=682\) và \(8192 \bmod 12=8\). Rank 0 đến rank 7 mỗi rank nhận 683 hàng. Rank 8 đến rank 11 mỗi rank nhận 682 hàng.
+
+\subsection{Tám bước của một lần chạy}
+
+\begin{enumerate}
+    \item Khởi tạo. \texttt{MPI\_Init} tạo nhóm process. Mỗi process lấy \(P\) và \texttt{Rank}. Nếu thiếu tên file vào hoặc file ra, rank 0 in cách dùng, mọi process gọi \texttt{MPI\_Finalize} và dừng.
+    \item Rank 0 đọc ảnh vào mảng \texttt{img} và cấp mảng \texttt{edge} dài \(W \times H\). Nếu file hỏng, rank 0 gọi \texttt{MPI\_Abort}. Hai lệnh \texttt{MPI\_Bcast} gửi \(W\) và \(H\) cho mọi rank.
+    \item Mọi rank tự tính mảng \texttt{counts} và \texttt{displs} bằng công thức~\eqref{eq:rows}. \texttt{counts[p]} là số byte của rank \(p\). \texttt{displs[p]} là vị trí byte đầu của dải đó trong ảnh đầy đủ. Rank này biết số hàng của mình, \(r=\texttt{counts[Rank]}/W\).
+    \item Mỗi rank cấp \texttt{local} dài \((r+2) \times W\) byte và \texttt{local\_edge} dài \(r \times W\) byte. Biến \texttt{up} là rank phía trên, \texttt{down} là rank phía dưới. Ở hai đầu ảnh, phía không có ai được gán \texttt{MPI\_PROC\_NULL}. Gửi tới giá trị đó thì lệnh gửi bỏ qua.
+    \item \texttt{MPI\_Scatterv} cắt \texttt{img} theo \texttt{counts} và \texttt{displs}. Phần của rank này được ghi vào \texttt{local} bắt đầu từ hàng 1, tức là sau ghost trên. Hàng 0 và hàng \(r+1\) lúc này chưa là dữ liệu ảnh.
+    \item Đổi hai hàng ghost, theo đúng thứ tự trong code.
+    \begin{enumerate}
+        \item Process gửi hàng 1 của \texttt{local} cho \texttt{up}, và nhận vào hàng \(r+1\) từ \texttt{down}. Tag của cặp này là 0.
+        \item Process gửi hàng \(r\) của \texttt{local} cho \texttt{down}, và nhận vào hàng 0 từ \texttt{up}. Tag của cặp này là 1.
+        \item Nếu \texttt{Rank} là 0, copy hàng 1 đè lên hàng 0. Nếu \texttt{Rank} là \(P-1\), copy hàng \(r\) đè lên hàng \(r+1\).
+    \end{enumerate}
+    \item Tính biên trên các hàng mình sở hữu. \(y\) trong vòng lặp là chỉ số trong \texttt{local}, từ 1 đến \(r\). Chiều cao đưa vào \texttt{sobel\_pixel} là \(r+2\), để hàm đọc được cả hai ghost.
+    \item \texttt{MPI\_Gatherv} kéo \texttt{local\_edge} của mọi rank về \texttt{edge} trên rank 0, đúng chỗ \texttt{displs} đã tính. Rank 0 ghi \texttt{edge} ra file PGM.
+\end{enumerate}
+
+Bước 5 đến bước 8 nằm trong một vòng lặp. Lần lặp đầu là lần chạy thử, không cộng vào thời gian. Các lần sau mới được tính. Trước mỗi lần có một \texttt{MPI\_Barrier}. Thời gian một lần là thời gian của rank chậm nhất: mỗi rank đưa năm khoảng thời gian vào \texttt{MPI\_Reduce} với phép \texttt{MPI\_MAX}. Năm khoảng đó là scatter, đổi ghost, tính pixel, gather, và tổng của chúng. Việc này chỉ để in thời gian. Nó không đổi pixel.
+
+\subsection{Ví dụ 8 hàng và 2 process}
+
+Bảng~\ref{tab:toy} đi tiếp ví dụ 8 hàng. Mỗi rank có \(r=4\), nên \texttt{local} có 6 hàng, đánh số 0 đến 5.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+Ô trong \texttt{local} & Rank 0 & Rank 1 \\
+\midrule
+Hàng 0, ghost trên & Bản sao hàng 0 của ảnh & Hàng 3 của ảnh, nhận từ rank 0 \\
+Hàng 1 & Hàng 0 của ảnh & Hàng 4 của ảnh \\
+Hàng 2 & Hàng 1 của ảnh & Hàng 5 của ảnh \\
+Hàng 3 & Hàng 2 của ảnh & Hàng 6 của ảnh \\
+Hàng 4 & Hàng 3 của ảnh & Hàng 7 của ảnh \\
+Hàng 5, ghost dưới & Hàng 4 của ảnh, nhận từ rank 1 & Bản sao hàng 7 của ảnh \\
+\bottomrule
+\end{tabular}
+\caption{Mảng \texttt{local} sau bước đổi ghost, với ảnh cao 8 hàng và 2 process. Đây là ví dụ của công thức~\eqref{eq:rows}, không phải một dòng trong file kết quả.}
+\label{tab:toy}
+\end{table}
+
+Khi rank 0 tính hàng 4 của \texttt{local}, tức hàng 3 của ảnh, cửa sổ 3\(\times\)3 lấy hàng 3, 4 và 5 của \texttt{local}. Hàng 5 chính là hàng 4 của ảnh, do rank 1 gửi sang. Thiếu hàng đó thì pixel mép dưới của dải sẽ khác bản tuần tự.
+
+Khi rank 0 tính hàng 1 của \texttt{local}, tức hàng 0 của ảnh, cửa sổ lấy hàng 0, 1 và 2. Hàng 0 là bản sao hàng 0 của ảnh. Cửa sổ vì vậy thấy hàng trên giống hàng hiện tại, đúng như \texttt{get\_pixel} kéo tọa độ âm về 0.
+
+Rank 1 làm tương tự ở đầu kia. Hàng 0 của nó là hàng 3 của ảnh. Hàng 5 của nó là bản sao hàng 7. Pixel ra được ghi vào \texttt{local\_edge}, chỉ gồm 4 hàng sở hữu, không gồm ghost. \texttt{MPI\_Gatherv} đặt 4 hàng của rank 0 vào trước, 4 hàng của rank 1 vào sau. Ảnh ghép lại đủ 8 hàng.
+
+Cột không bị cắt. Process nào giữ một hàng thì giữ đủ \(W\) pixel của hàng đó. Hàng xóm trái và phải của một pixel vẫn nằm trong cùng process, nên không có ghost theo cột. Ở cột 0, \texttt{get\_pixel} vẫn tự kéo về cột 0, như bản tuần tự.
+
+Hai bản gọi cùng \texttt{sobel\_pixel}, cùng mặt nạ, cùng cách cắt phần lẻ, cùng cách xử lý mép. Ghost trên đây là cách đưa đủ chín pixel vào hàm đó khi chín pixel không còn nằm trong một process.

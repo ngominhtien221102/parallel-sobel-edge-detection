@@ -1,0 +1,70 @@
+\section{Đầu vào, đầu ra và thuật toán}
+\label{sec:problem}
+
+Bài toán nhận một ảnh xám và trả về một ảnh xám khác, cùng chiều rộng và chiều cao. Ảnh mới cho biết mỗi chỗ mạnh hay yếu: chỗ đổi màu đột ngột thì sáng, chỗ phẳng thì tối.
+
+\subsection{Đầu vào}
+
+Đầu vào là một file ảnh PGM dạng \texttt{P5} \cite{netpbm}. File có ba dòng chữ, rồi đến các byte ảnh:
+
+\begin{lstlisting}[numbers=none,caption={Phần đầu file \texttt{images/cat.pgm}.}]
+P5
+1600 1598
+255
+\end{lstlisting}
+
+\texttt{P5} nghĩa là ảnh xám, ghi dạng nhị phân. Hai số tiếp theo là chiều rộng và chiều cao. Số \texttt{255} là giá trị xám lớn nhất. Sau một dấu xuống dòng là đúng \(1{,}600 \times 1{,}598 = 2{,}556{,}800\) byte. Mỗi byte là một pixel, từ 0 (đen) đến 255 (trắng).
+
+Ảnh trong project là \texttt{images/cat.pgm}. File này trùng từng byte với bản xám của \texttt{images/cat.jpg}. Ảnh gốc trên Wikimedia Commons là \texttt{Cat03.jpg}, tác giả Fir0002, giấy phép CC BY-NC 3.0, dòng ghi nguồn là ``Fir0002/Flagstaffotos'' \cite{fir0002}.
+
+Chương trình từ chối file không đúng dạng trên. Nếu sau chữ \texttt{P5} có một dòng chú thích bắt đầu bằng \texttt{\#}, hàm đọc trả về lỗi và không tạo ảnh.
+
+\subsection{Đầu ra}
+
+Đầu ra cũng là một file PGM \texttt{P5}, cùng kích thước, mỗi pixel cũng là một byte từ 0 đến 255. Ý nghĩa của byte đó khác với ảnh vào: nó là độ mạnh của biên tại đúng vị trí đó. Pixel 0 là không có biên. Pixel 255 là biên đã chạm trần.
+
+Ảnh ra không rộng hơn hay cao hơn ảnh vào. Một pixel ra được tính từ vài pixel vào, rồi ghi đè đúng một ô.
+
+\subsection{Thuật toán, nói bằng một pixel}
+
+Thuật toán là toán tử Sobel--Feldman \cite{sobel1968,sobel2015}. Với mỗi pixel, chương trình chỉ nhìn hình vuông 3 hàng và 3 cột có tâm là pixel đó. Nó làm hai phép cộng có trọng số.
+
+Phép thứ nhất tìm biên đứng. Mặt nạ là
+\[
+G_x=\begin{bmatrix}-1&0&+1\\-2&0&+2\\-1&0&+1\end{bmatrix}.
+\]
+Cột bên trái bị trừ, cột bên phải được cộng. Cột giữa bỏ qua. Hàng giữa nặng gấp đôi.
+
+Phép thứ hai tìm biên ngang. Mặt nạ là
+\[
+G_y=\begin{bmatrix}-1&-2&-1\\0&0&0\\+1&+2&+1\end{bmatrix}.
+\]
+Hàng trên bị trừ, hàng dưới được cộng. Hàng giữa bỏ qua.
+
+Gọi hai tổng là \(G_x\) và \(G_y\). Độ mạnh ghi ra file là
+\begin{equation}
+\label{eq:magnitude}
+G=\min\left(255,\left\lfloor\sqrt{G_x^2+G_y^2}\right\rfloor\right).
+\end{equation}
+Dấu \(\lfloor\,\rfloor\) là phép cắt phần lẻ trong code: \texttt{(int)} áp lên \texttt{sqrtf}. Chương trình không làm tròn. Nếu căn lớn hơn 255 thì ghi 255, vì một byte không chứa số lớn hơn.
+
+Nếu ô 3\(\times\)3 bị tràn ra ngoài ảnh, ô thiếu được thay bằng pixel mép gần nhất. Góc trên trái của ảnh mèo có giá trị 207. Cả chín ô của cửa sổ tại \((0,0)\) đều là 207, hai tổng đều bằng 0, nên ảnh ra tại đó là 0.
+
+Một ô bên trong ảnh cho kết quả khác. Tại cột 920, hàng 800, chín pixel là
+\[
+\begin{bmatrix}
+136 & 80 & 63 \\
+121 & 53 & 67 \\
+109 & 73 & 51
+\end{bmatrix}.
+\]
+Tâm là 53. Hai tổng ra \(G_x=-239\) và \(G_y=-53\). Tổng bình phương là \(239^2+53^2=59{,}930\). Căn bậc hai là 244{,}806. Phép cắt phần lẻ ghi 244. Hình~\ref{fig:cat} là cả bức ảnh sau khi mọi pixel đã được tính theo cách này.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{cat_sobel.png}
+\caption{Ảnh vào sau khi chuyển xám, và ảnh biên tính từ cùng mảng pixel. Râu, mí mắt và thanh nền là những chỗ sáng. Nguồn ảnh: Fir0002/Flagstaffotos, CC BY-NC 3.0, Wikimedia Commons, file \texttt{Cat03.jpg}.}
+\label{fig:cat}
+\end{figure}
+
+Điểm quan trọng cho hai phần sau: pixel ra tại \((x,y)\) không cần biết pixel ra nào khác. Nó chỉ cần ảnh vào tại hàng \(y-1\), \(y\) và \(y+1\). Vì vậy có thể giao mỗi hàng cho một người tính, miễn là người đó còn nhìn thấy một hàng phía trên và một hàng phía dưới.

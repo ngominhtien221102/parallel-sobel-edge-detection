@@ -1,0 +1,106 @@
+\documentclass{article}
+\usepackage{fancyhdr}
+\usepackage[margin=0.95in]{geometry}
+\usepackage{graphicx}
+\usepackage{setspace}
+\usepackage{indentfirst}
+\usepackage{amsmath}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{hyperref}
+
+\definecolor{background}{HTML}{EEEEEE}
+\lstdefinestyle{cblock}{
+    language=C,
+    basicstyle=\ttfamily\small,
+    numbers=left,
+    numberstyle=\scriptsize,
+    numbersep=8pt,
+    showstringspaces=false,
+    columns=fullflexible,
+    keepspaces=true,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{background},
+    keywordstyle=\color{blue!70!black},
+    commentstyle=\color{green!40!black}
+}
+\lstset{style=cblock}
+
+\pagestyle{fancy}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\emergencystretch}{2em}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=cyan,
+    pdftitle={Phat hien bien Sobel: ban tuan tu va ban MPI},
+    pdfpagemode=FullScreen
+}
+\onehalfspacing
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\fancyhead{}
+\lhead{Semester 2026.1}
+\rhead{Course: Parallel and Distributed Programming}
+\fancyfoot{}
+\cfoot{\large Hanoi 2026}
+\begin{center}
+    \vspace*{0.5cm}
+    \begin{Large}
+    \textbf{HANOI UNIVERSITY OF SCIENCE AND TECHNOLOGY}
+
+    SCHOOL OF INFORMATION AND COMMUNICATION TECHNOLOGY FACULTY OF COMPUTER SCIENCE
+    \end{Large}
+
+    \textbf{--------------------  o0o  ---------------------}
+
+    \vspace{1.0cm}
+
+    \includegraphics[width=3cm]{hust-logo.png}
+
+    \vspace{0.9cm}
+
+    \begin{huge}
+    \textbf{PROJECT REPORT:}
+    \end{huge}
+
+    \vspace{0.1cm}
+
+    \begin{Large}
+    \textbf{Phát hiện biên ảnh bằng toán tử Sobel\\
+    Bản tuần tự và bản MPI}
+    \end{Large}
+    \rule{\linewidth}{1pt}
+    \begin{center}
+        \begin{large}
+        \textbf{Lecturer:} [Lecturer]\\[0.2cm]
+        \textbf{Author:}\\[0.15cm]
+        \begin{tabular}{lcl}
+            \textbf{[Name]} & [Student ID] & [Email] \\
+        \end{tabular}
+        \end{large}
+    \end{center}
+    \rule{\linewidth}{1pt}
+\end{center}
+
+\newpage
+\fancyfoot{}
+\fancyfoot[C]{\thepage}
+\tableofcontents
+\newpage
+
+\input{chapters/1_problem}
+\input{chapters/2_sequential}
+\input{chapters/3_mpi}
+\input{chapters/9_references}
+
+\end{document}
