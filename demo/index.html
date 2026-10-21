@@ -83,14 +83,16 @@
   th { background: #f7f4ee; font-weight: 600; }
   td { border-top: 1px solid #eee8dc; }
   th:first-child, td:first-child { text-align: left; }
-  #summary {
+  #summary, #metrics {
     margin: 12px 0 0;
     padding: 10px 14px;
     background: #fff;
     border: 1px solid #e6e0d4;
     border-radius: 12px;
   }
-  #summary:empty { display: none; }
+  #summary:empty, #metrics:empty { display: none; }
+  #metrics ul { margin: 8px 0 0; padding-left: 1.2rem; }
+  #metrics li { margin: 6px 0; }
   .outs { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
   [hidden] { display: none !important; }
   figure {
@@ -129,11 +131,16 @@
 
 <table id="times" hidden>
   <thead>
-    <tr><th>Lần</th><th>Tuần tự (ms)</th><th>Song song (ms)</th></tr>
+    <tr>
+      <th>Lần</th>
+      <th>Tuần tự (ms)</th>
+      <th>Song song (ms)</th>
+    </tr>
   </thead>
   <tbody></tbody>
 </table>
 <p id="summary"></p>
+<div id="metrics" hidden></div>
 <div class="outs" id="outs" hidden>
   <figure>
     <figcaption>Ảnh biên tuần tự</figcaption>
@@ -145,7 +152,7 @@
   </figure>
 </div>
 
-<script src="sobel.js"></script>
+<script src="sobel.js?v=4"></script>
 <script>
 const fileInput = document.getElementById("file");
 const sampleBtn = document.getElementById("sample");
@@ -156,6 +163,7 @@ const statusEl = document.getElementById("status");
 const table = document.getElementById("times");
 const tbody = table.querySelector("tbody");
 const summary = document.getElementById("summary");
+const metricsEl = document.getElementById("metrics");
 const canvasSeq = document.getElementById("out-seq");
 const canvasPar = document.getElementById("out-par");
 
@@ -216,6 +224,22 @@ function renderTable(seqTimes, parTimes, repeats) {
   table.hidden = false;
 }
 
+function renderMetrics(N, tSeq, tPar) {
+  const S = tSeq / tPar;
+  const E = S / N;
+  metricsEl.hidden = false;
+  metricsEl.innerHTML =
+    "<strong>Đọc kết quả</strong>" +
+    "<ul>" +
+    "<li><strong>Gia tốc = " + S.toFixed(2) + "×</strong> — " +
+    "bản song song nhanh hơn bản tuần tự khoảng " + S.toFixed(2) + " lần " +
+    "(thời gian tuần tự ÷ thời gian song song).</li>" +
+    "<li><strong>Hiệu suất = " + (E * 100).toFixed(0) + "%</strong> — " +
+    "mức tận dụng " + N + " phần chia. 100% là lý tưởng " +
+    "(gia tốc ÷ số phần).</li>" +
+    "</ul>";
+}
+
 function setImage(img, label) {
   width = img.naturalWidth;
   height = img.naturalHeight;
@@ -230,6 +254,8 @@ function setImage(img, label) {
   meta.textContent = label + " — " + width + " × " + height + " pixel. Ảnh màu được đổi thành xám trước khi tính.";
   runBtn.disabled = false;
   summary.textContent = "";
+  metricsEl.hidden = true;
+  metricsEl.innerHTML = "";
   statusEl.textContent = "";
 }
 
@@ -258,6 +284,8 @@ runBtn.addEventListener("click", async function () {
   busy = true;
   runBtn.disabled = true;
   summary.textContent = "";
+  metricsEl.hidden = true;
+  metricsEl.innerHTML = "";
   const seqTimes = [];
   const parTimes = [];
   renderTable(seqTimes, parTimes, repeats);
@@ -302,10 +330,13 @@ runBtn.addEventListener("click", async function () {
     drawEdge(canvasPar, edgePar);
     let diff = 0;
     for (let i = 0; i < edgeSeq.length; i++) if (edgeSeq[i] !== edgePar[i]) diff++;
+    const tSeq = mean(seqTimes);
+    const tPar = mean(parTimes);
     summary.textContent =
-      "Trung bình tuần tự: " + fmt(mean(seqTimes)) + " ms. " +
-      "Trung bình song song: " + fmt(mean(parTimes)) + " ms. " +
-      "Hai ảnh khác nhau " + diff + " pixel.";
+      "Trung bình tuần tự: " + fmt(tSeq) + " ms. " +
+      "Trung bình song song: " + fmt(tPar) + " ms. " +
+      (diff === 0 ? "Hai ảnh biên khớp nhau." : ("Hai ảnh khác nhau " + diff + " pixel."));
+    renderMetrics(partCount, tSeq, tPar);
     statusEl.textContent = "Xong.";
   }
   busy = false;
