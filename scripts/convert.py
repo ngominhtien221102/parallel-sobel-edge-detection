@@ -1,12 +1,12 @@
-"""convert.py - Chuyen anh that (JPG/PNG...) sang PGM xam de dua vao chuong trinh, va nguoc lai.
+"""convert.py - Convert a real image (JPG/PNG...) to grayscale PGM for the programs, and back.
 
-Cach dung:  python scripts/convert.py anh.jpg data/anh.pgm       (anh mau -> PGM xam)
-            python scripts/convert.py output/ket_qua.pgm kq.png   (PGM -> PNG de xem / chen bao cao)
-Can thu vien Pillow:  pip install pillow
+Usage:  python scripts/convert.py photo.jpg data/photo.pgm          (color image -> grayscale PGM)
+        python scripts/convert.py output/result.pgm result.png      (PGM -> PNG to view / put in the report)
+Requires Pillow:  pip install pillow
 """
 import sys
 from PIL import Image
 
 src, dst = sys.argv[1], sys.argv[2]
-Image.open(src).convert("L").save(dst)   # "L" = anh xam 8-bit
+Image.open(src).convert("L").save(dst)   # "L" = 8-bit grayscale
 print(f"Da chuyen {src} -> {dst}")

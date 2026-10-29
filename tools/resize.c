@@ -1,8 +1,8 @@
-// resize.c - Doi kich thuoc anh PGM (dung de tao anh meo nhieu kich thuoc cho benchmark)
-// Cach dung: ./bin/resize input.pgm width_moi height_moi output.pgm
+// resize.c - Resize a PGM image (used to make the cat image in several sizes for the benchmark)
+// Usage: ./bin/resize input.pgm new_width new_height output.pgm
 //
-// Phuong phap "lang gieng gan nhat" (nearest neighbor):
-//   pixel (x, y) cua anh moi = pixel (x * W_cu / W_moi, y * H_cu / H_moi) cua anh cu
+// Nearest-neighbour method:
+//   pixel (x, y) of the new image = pixel (x * W_old / W_new, y * H_old / H_new) of the old image
 #include <stdio.h>
 #include <stdlib.h>
 #include "image_io.h"

@@ -1,100 +1,186 @@
-\section{Bản MPI chạy như thế nào}
+\section{How the MPI version works}
 \label{sec:mpi}
 
-Bản MPI là \texttt{src/sobel\_mpi.c}. Cùng hàm \texttt{sobel\_pixel} với bản tuần tự. Việc khác là ảnh được cắt theo hàng, mỗi process giữ một dải, và hai dải kề nhau trao cho nhau đúng một hàng.
+The MPI version is \texttt{src/sobel\_mpi.c}. It uses the same \texttt{sobel\_pixel} function as the sequential version. The difference is that the image is split by rows, each process holds one strip, and neighbouring strips exchange exactly one row.
 
-Lệnh chạy với 4 process là
+The command with 4 processes is
 \begin{lstlisting}[language=sh,numbers=none]
 mpirun -np 4 ./bin/sobel_mpi input.pgm output.pgm 10
 \end{lstlisting}
-Mọi process chạy cùng một chương trình. Biến \texttt{Rank} là số thứ tự của process, từ 0 đến \(P-1\). Biến \texttt{NP} trong code là \(P\), số process. Chỉ rank 0 đọc file vào và ghi file ra.
+Every process runs the same program. The variable \texttt{Rank} is the process number, from 0 to \(P-1\). The variable \texttt{NP} in the code is \(P\), the number of processes. Only rank 0 reads the input file and writes the output file.
 
-\subsection{Vì sao phải có hàng ghost}
+\subsection{Domain decomposition}
+\label{sec:decomposition}
 
-Pixel ở hàng cuối của một dải cần hàng ngay bên dưới. Hàng đó thuộc process phía dưới. Pixel ở hàng đầu của dải cần hàng ngay bên trên. Hàng đó thuộc process phía trên. Mỗi process vì vậy giữ thêm hai hàng phụ, gọi là hàng ghost:
+Domain decomposition is a fundamental strategy for parallelizing data-intensive problems. It partitions the global problem domain into smaller sub-domains, assigns each sub-domain to a separate process, and allows all processes to execute the same computational procedure on their respective portions of the data. In this implementation, the domain is an \(H \times W\) image, which is partitioned into \(P\) contiguous row blocks using a one-dimensional (1D) decomposition. Each process owns a subset of complete rows, while the columns remain intact.
+
+This row-wise partitioning is particularly well suited to C's row-major memory layout. Since consecutive pixels within a row are stored contiguously, each sub-domain occupies a contiguous region of memory. Consequently, data distribution and result collection can operate directly on byte ranges, while each halo row consists of exactly \(W\) consecutive bytes. This layout simplifies MPI communication and eliminates the need for derived MPI datatypes.
+
+The decomposition is implemented through five main steps, illustrated by code excerpts from \texttt{src/sobel\_mpi.c}. The original line numbers are preserved, and comments have been translated into English.
+
+\paragraph{1. Define the sub-domains.}
+Each process independently constructs the same arrays describing the partition, without requiring inter-process communication. The array \texttt{counts[p]} specifies the number of bytes assigned to rank \(p\), whereas \texttt{displs[p]} records the starting offset of that block in the global image. To distribute the workload as evenly as possible, each rank receives \(\lfloor H/P \rfloor\) rows, with one additional row assigned to ranks satisfying \(p < H \bmod P\). Therefore, the number of rows assigned to any two ranks differs by at most one.
+
+\begin{lstlisting}[firstnumber=50,caption={Sub-domain sizes and offsets.}]
+int *counts = (int *) malloc(NP * sizeof(int));
+int *displs = (int *) malloc(NP * sizeof(int));
+int offset = 0;
+for (int p = 0; p < NP; p++) {
+    int rows_p = H / NP + (p < H % NP ? 1 : 0);
+    counts[p] = rows_p * W;
+    displs[p] = offset;
+    offset += counts[p];
+}
+int rows = counts[Rank] / W;   // r: rows owned by this process
+\end{lstlisting}
+
+\paragraph{2. Allocate the local domain.}
+Each process allocates a local buffer containing its \(r\) owned rows and two additional ghost rows, one above and one below the owned region. These ghost rows provide the neighboring pixel data required by the Sobel operator at the boundaries of the local sub-domain. A separate output buffer stores only the computed results for the owned rows, avoiding unnecessary storage for halo pixels in the output. The neighboring processes are identified by their ranks immediately above and below the current process. At the global image boundaries, where no corresponding neighbor exists, \texttt{MPI\_PROC\_NULL} is used to represent the missing process.
+
+\begin{lstlisting}[firstnumber=62,caption={Local buffers.}]
+unsigned char *local      = (unsigned char *) malloc((size_t) (rows + 2) * W);
+unsigned char *local_edge = (unsigned char *) malloc((size_t) rows * W);
+\end{lstlisting}
+
+\begin{lstlisting}[firstnumber=66,caption={Neighbours of each rank.}]
+int up   = (Rank == 0)      ? MPI_PROC_NULL : Rank - 1;
+int down = (Rank == NP - 1) ? MPI_PROC_NULL : Rank + 1;
+\end{lstlisting}
+
+\paragraph{3. Distribute the data.}
+The global image is distributed using \texttt{MPI\_Scatterv}, which supports variable-sized blocks and therefore accommodates the uneven row partitioning. Rank 0 supplies the global image, while each process receives its assigned block into \texttt{local + W}. This offset reserves the first \(W\) bytes of the local buffer for the top ghost row, ensuring that the owned image data begins immediately after it.
+
+\begin{lstlisting}[firstnumber=78,caption={Scatter the row blocks.}]
+MPI_Scatterv(img, counts, displs, MPI_UNSIGNED_CHAR,
+             local + W, rows * W, MPI_UNSIGNED_CHAR, 0, MPI_COMM_WORLD);
+\end{lstlisting}
+
+\paragraph{4. Exchange the halo.}
+The Sobel operator uses a \(3 \times 3\) neighborhood, meaning that computing pixels along a sub-domain boundary requires one additional row of pixels from the adjacent sub-domain. Each process therefore exchanges one row with each neighboring process through two calls to \texttt{MPI\_Sendrecv}.
+
+In the first exchange, each process sends its first owned row to the process above and receives the bottom ghost row from the process below. In the second exchange, it sends its last owned row downward and receives the top ghost row from the process above. By combining sending and receiving within a single operation, \texttt{MPI\_Sendrecv} simplifies the communication pattern and avoids the deadlock risks associated with improperly ordered blocking sends and receives.
+
+At the global image boundaries, no neighboring process is available to supply the missing halo. The corresponding ghost row is therefore populated by copying the nearest owned boundary row. This reproduces the edge-handling behavior of \texttt{get\_pixel} in the sequential implementation.
+
+\begin{lstlisting}[firstnumber=84,caption={Halo exchange.}]
+MPI_Sendrecv(local + 1 * W,          W, MPI_UNSIGNED_CHAR, up,   0,
+             local + (rows + 1) * W, W, MPI_UNSIGNED_CHAR, down, 0,
+             MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+// (b) send my last row down, receive the top ghost from above
+MPI_Sendrecv(local + rows * W, W, MPI_UNSIGNED_CHAR, down, 1,
+             local + 0 * W,    W, MPI_UNSIGNED_CHAR, up,   1,
+             MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+// image borders have no neighbour: copy the edge row into the ghost,
+// the same rule as get_pixel() in the sequential version
+if (Rank == 0)      memcpy(local, local + W, W);
+if (Rank == NP - 1) memcpy(local + (rows + 1) * W, local + rows * W, W);
+\end{lstlisting}
+
+\paragraph{5. Compute locally and collect the results.}
+After the halo exchange, each process applies the unchanged \texttt{sobel\_pixel} function to its owned pixels, corresponding to rows \(1\) through \(r\) in the local buffer. This follows the owner-computes principle: each output pixel is calculated by exactly one process, so no overlapping computation or subsequent result reconciliation is required. Once local computation is complete, \texttt{MPI\_Gatherv} collects the output blocks at rank 0 and places them at the offsets specified by \texttt{displs}. Because the same partition is used for both distribution and collection, the assembled output preserves the original image layout.
+
+\begin{lstlisting}[firstnumber=100,caption={Local computation.}]
+for (int y = 1; y <= rows; y++)
+    for (int x = 0; x < W; x++)
+        local_edge[(y - 1) * W + x] = sobel_pixel(local, W, rows + 2, x, y);
+\end{lstlisting}
+
+\begin{lstlisting}[firstnumber=106,caption={Gather the result blocks.}]
+MPI_Gatherv(local_edge, rows * W, MPI_UNSIGNED_CHAR,
+            edge, counts, displs, MPI_UNSIGNED_CHAR, 0, MPI_COMM_WORLD);
+\end{lstlisting}
+
+\paragraph{Communication cost and scalability.}
+Each process computes \(rW\) pixels and exchanges up to \(2W\) halo bytes, corresponding to one row from each neighboring sub-domain. Relative to the owned data, the maximum halo volume is therefore approximately \(2/r\). For an \(8{,}192 \times 8{,}192\) image distributed across 12 processes, each process owns either 682 or 683 rows, yielding a halo-to-data ratio of approximately \(0.29\%\). For a smaller \(1{,}024 \times 1{,}024\) image with the same number of processes, each process owns either 85 or 86 rows, increasing this ratio to approximately \(2.35\%\). These figures indicate that halo communication accounts for a relatively small amount of data, particularly for larger images.
+
+However, halo exchange is not the only communication cost. Both \texttt{MPI\_Scatterv} and \texttt{MPI\_Gatherv} transfer the complete image volume through rank 0 during each execution. As a result, the root process can become a communication bottleneck as the number of processes increases. A two-dimensional block decomposition could reduce halo traffic by decreasing the amount of boundary data exchanged relative to the size of each sub-domain. Nevertheless, it would not inherently reduce the total data volume distributed and collected by these two operations. The overall scalability of the implementation therefore depends not only on the efficiency of the decomposition and halo exchange, but also on the cost of centralized data distribution and result collection.
+
+\subsection{Why ghost rows are needed}
+
+A pixel on the last row of a strip needs the row just below it. That row belongs to the process below. A pixel on the first row of a strip needs the row just above it. That row belongs to the process above. Each process therefore keeps two extra rows, called ghost rows:
 
 \begin{center}
 \begin{tabular}{@{}ll@{}}
 \toprule
-Vị trí trong mảng \texttt{local} & Nội dung \\
+Position in \texttt{local} & Content \\
 \midrule
-Hàng 0 & Ghost trên: hàng cuối của process phía trên \\
-Hàng 1 đến hàng \(r\) & \(r\) hàng mà process này sở hữu \\
-Hàng \(r+1\) & Ghost dưới: hàng đầu của process phía dưới \\
+Row 0 & Top ghost: last row of the process above \\
+Rows 1 to \(r\) & The \(r\) rows owned by this process \\
+Row \(r+1\) & Bottom ghost: first row of the process below \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Rank 0 không có process phía trên. Ghost trên của nó là bản sao hàng sở hữu đầu tiên. Rank cuối không có process phía dưới. Ghost dưới của nó là bản sao hàng sở hữu cuối cùng. Đó là cùng một quy tắc với \texttt{get\_pixel}: thiếu pixel thì dùng pixel mép.
+Rank 0 has no process above. Its top ghost is a copy of its first owned row. The last rank has no process below. Its bottom ghost is a copy of its last owned row. This is the same rule as \texttt{get\_pixel}: a missing pixel is replaced by the edge pixel.
 
-\subsection{Chia hàng}
+\subsection{Splitting the rows}
 
-Rank \(p\) nhận số hàng
+Rank \(p\) gets
 \begin{equation}
 \label{eq:rows}
 r_p=\lfloor H/P\rfloor+
 \begin{cases}
-1 & \text{nếu } p<H \bmod P,\\
-0 & \text{nếu không}.
+1 & \text{if } p<H \bmod P,\\
+0 & \text{otherwise}
 \end{cases}
 \end{equation}
-Những rank đầu nhận hàng dư. Listing~\ref{lst:rows} là đúng dòng trong code. \(W\) nhân vào sau, vì mỗi hàng có \(W\) byte.
+rows. The first ranks take the leftover rows. Listing~\ref{lst:rows} is the exact line in the code. \(W\) is multiplied in afterwards, since each row has \(W\) bytes.
 
-\begin{lstlisting}[caption={Số hàng của rank \texttt{p}.},label={lst:rows}]
+\begin{lstlisting}[caption={Number of rows of rank \texttt{p}.},label={lst:rows}]
 int rows_p = H / NP + (p < H % NP ? 1 : 0);
 counts[p] = rows_p * W;
 \end{lstlisting}
 
-Một ảnh 8 hàng, 2 process, là ví dụ của công thức chứ không phải một lần đo. \(8/2=4\) và \(8 \bmod 2=0\), nên mỗi rank nhận 4 hàng. Rank 0 giữ hàng 0--3 của ảnh. Rank 1 giữ hàng 4--7. Với ảnh cao 8{,}192 pixel và 12 process, \(\lfloor 8192/12\rfloor=682\) và \(8192 \bmod 12=8\). Rank 0 đến rank 7 mỗi rank nhận 683 hàng. Rank 8 đến rank 11 mỗi rank nhận 682 hàng.
+An 8-row image with 2 processes is an example of the formula, not a measurement. \(8/2=4\) and \(8 \bmod 2=0\), so each rank gets 4 rows. Rank 0 holds image rows 0--3. Rank 1 holds rows 4--7. For an image 8{,}192 pixels tall and 12 processes, \(\lfloor 8192/12\rfloor=682\) and \(8192 \bmod 12=8\). Ranks 0 to 7 get 683 rows each. Ranks 8 to 11 get 682 rows each.
 
-\subsection{Tám bước của một lần chạy}
+\subsection{The eight steps of one run}
 
 \begin{enumerate}
-    \item Khởi tạo. \texttt{MPI\_Init} tạo nhóm process. Mỗi process lấy \(P\) và \texttt{Rank}. Nếu thiếu tên file vào hoặc file ra, rank 0 in cách dùng, mọi process gọi \texttt{MPI\_Finalize} và dừng.
-    \item Rank 0 đọc ảnh vào mảng \texttt{img} và cấp mảng \texttt{edge} dài \(W \times H\). Nếu file hỏng, rank 0 gọi \texttt{MPI\_Abort}. Hai lệnh \texttt{MPI\_Bcast} gửi \(W\) và \(H\) cho mọi rank.
-    \item Mọi rank tự tính mảng \texttt{counts} và \texttt{displs} bằng công thức~\eqref{eq:rows}. \texttt{counts[p]} là số byte của rank \(p\). \texttt{displs[p]} là vị trí byte đầu của dải đó trong ảnh đầy đủ. Rank này biết số hàng của mình, \(r=\texttt{counts[Rank]}/W\).
-    \item Mỗi rank cấp \texttt{local} dài \((r+2) \times W\) byte và \texttt{local\_edge} dài \(r \times W\) byte. Biến \texttt{up} là rank phía trên, \texttt{down} là rank phía dưới. Ở hai đầu ảnh, phía không có ai được gán \texttt{MPI\_PROC\_NULL}. Gửi tới giá trị đó thì lệnh gửi bỏ qua.
-    \item \texttt{MPI\_Scatterv} cắt \texttt{img} theo \texttt{counts} và \texttt{displs}. Phần của rank này được ghi vào \texttt{local} bắt đầu từ hàng 1, tức là sau ghost trên. Hàng 0 và hàng \(r+1\) lúc này chưa là dữ liệu ảnh.
-    \item Đổi hai hàng ghost, theo đúng thứ tự trong code.
+    \item Initialise. \texttt{MPI\_Init} creates the process group. Each process gets \(P\) and \texttt{Rank}. If the input or output file name is missing, rank 0 prints the usage, every process calls \texttt{MPI\_Finalize} and exits.
+    \item Rank 0 reads the image into \texttt{img} and allocates \texttt{edge} of length \(W \times H\). If the file is broken, rank 0 calls \texttt{MPI\_Abort}. Two \texttt{MPI\_Bcast} calls send \(W\) and \(H\) to every rank.
+    \item Every rank computes \texttt{counts} and \texttt{displs} itself with formula~\eqref{eq:rows}. \texttt{counts[p]} is the number of bytes of rank \(p\). \texttt{displs[p]} is the offset of the first byte of that strip in the full image. The rank knows its own row count, \(r=\texttt{counts[Rank]}/W\).
+    \item Each rank allocates \texttt{local} of \((r+2) \times W\) bytes and \texttt{local\_edge} of \(r \times W\) bytes. \texttt{up} is the rank above and \texttt{down} the rank below. At the two ends of the image, the missing neighbour is set to \texttt{MPI\_PROC\_NULL}. A send to that value is skipped.
+    \item \texttt{MPI\_Scatterv} cuts \texttt{img} by \texttt{counts} and \texttt{displs}. This rank's part is written into \texttt{local} starting at row 1, right after the top ghost. Rows 0 and \(r+1\) do not hold image data yet.
+    \item Exchange the two ghost rows, in the same order as the code.
     \begin{enumerate}
-        \item Process gửi hàng 1 của \texttt{local} cho \texttt{up}, và nhận vào hàng \(r+1\) từ \texttt{down}. Tag của cặp này là 0.
-        \item Process gửi hàng \(r\) của \texttt{local} cho \texttt{down}, và nhận vào hàng 0 từ \texttt{up}. Tag của cặp này là 1.
-        \item Nếu \texttt{Rank} là 0, copy hàng 1 đè lên hàng 0. Nếu \texttt{Rank} là \(P-1\), copy hàng \(r\) đè lên hàng \(r+1\).
+        \item The process sends row 1 of \texttt{local} to \texttt{up}, and receives row \(r+1\) from \texttt{down}. This pair uses tag 0.
+        \item The process sends row \(r\) of \texttt{local} to \texttt{down}, and receives row 0 from \texttt{up}. This pair uses tag 1.
+        \item If \texttt{Rank} is 0, row 1 is copied over row 0. If \texttt{Rank} is \(P-1\), row \(r\) is copied over row \(r+1\).
     \end{enumerate}
-    \item Tính biên trên các hàng mình sở hữu. \(y\) trong vòng lặp là chỉ số trong \texttt{local}, từ 1 đến \(r\). Chiều cao đưa vào \texttt{sobel\_pixel} là \(r+2\), để hàm đọc được cả hai ghost.
-    \item \texttt{MPI\_Gatherv} kéo \texttt{local\_edge} của mọi rank về \texttt{edge} trên rank 0, đúng chỗ \texttt{displs} đã tính. Rank 0 ghi \texttt{edge} ra file PGM.
+    \item Compute the edges of the owned rows. \(y\) in the loop is the index in \texttt{local}, from 1 to \(r\). The height passed to \texttt{sobel\_pixel} is \(r+2\), so the function can read both ghosts.
+    \item \texttt{MPI\_Gatherv} collects \texttt{local\_edge} from every rank into \texttt{edge} on rank 0, at the offsets in \texttt{displs}. Rank 0 writes \texttt{edge} to the PGM file.
 \end{enumerate}
 
-Bước 5 đến bước 8 nằm trong một vòng lặp. Lần lặp đầu là lần chạy thử, không cộng vào thời gian. Các lần sau mới được tính. Trước mỗi lần có một \texttt{MPI\_Barrier}. Thời gian một lần là thời gian của rank chậm nhất: mỗi rank đưa năm khoảng thời gian vào \texttt{MPI\_Reduce} với phép \texttt{MPI\_MAX}. Năm khoảng đó là scatter, đổi ghost, tính pixel, gather, và tổng của chúng. Việc này chỉ để in thời gian. Nó không đổi pixel.
+Steps 5 to 8 run inside a loop. The first iteration is a warm-up and is not timed. The following iterations are timed. Each iteration starts with an \texttt{MPI\_Barrier}. The time of one iteration is the time of the slowest rank: each rank passes five durations to \texttt{MPI\_Reduce} with \texttt{MPI\_MAX}. The five durations are scatter, ghost exchange, pixel computation, gather, and their total. This is only used to print the timings. It does not change any pixel.
 
-\subsection{Ví dụ 8 hàng và 2 process}
+\subsection{Example with 8 rows and 2 processes}
 
-Bảng~\ref{tab:toy} đi tiếp ví dụ 8 hàng. Mỗi rank có \(r=4\), nên \texttt{local} có 6 hàng, đánh số 0 đến 5.
+Table~\ref{tab:toy} continues the 8-row example. Each rank has \(r=4\), so \texttt{local} has 6 rows, numbered 0 to 5.
 
 \begin{table}[H]
 \centering
 \begin{tabular}{@{}lll@{}}
 \toprule
-Ô trong \texttt{local} & Rank 0 & Rank 1 \\
+Row in \texttt{local} & Rank 0 & Rank 1 \\
 \midrule
-Hàng 0, ghost trên & Bản sao hàng 0 của ảnh & Hàng 3 của ảnh, nhận từ rank 0 \\
-Hàng 1 & Hàng 0 của ảnh & Hàng 4 của ảnh \\
-Hàng 2 & Hàng 1 của ảnh & Hàng 5 của ảnh \\
-Hàng 3 & Hàng 2 của ảnh & Hàng 6 của ảnh \\
-Hàng 4 & Hàng 3 của ảnh & Hàng 7 của ảnh \\
-Hàng 5, ghost dưới & Hàng 4 của ảnh, nhận từ rank 1 & Bản sao hàng 7 của ảnh \\
+Row 0, top ghost & Copy of image row 0 & Image row 3, received from rank 0 \\
+Row 1 & Image row 0 & Image row 4 \\
+Row 2 & Image row 1 & Image row 5 \\
+Row 3 & Image row 2 & Image row 6 \\
+Row 4 & Image row 3 & Image row 7 \\
+Row 5, bottom ghost & Image row 4, received from rank 1 & Copy of image row 7 \\
 \bottomrule
 \end{tabular}
-\caption{Mảng \texttt{local} sau bước đổi ghost, với ảnh cao 8 hàng và 2 process. Đây là ví dụ của công thức~\eqref{eq:rows}, không phải một dòng trong file kết quả.}
+\caption{The \texttt{local} array after the ghost exchange, for an 8-row image and 2 processes. This is an example of formula~\eqref{eq:rows}, not a row of the results file.}
 \label{tab:toy}
 \end{table}
 
-Khi rank 0 tính hàng 4 của \texttt{local}, tức hàng 3 của ảnh, cửa sổ 3\(\times\)3 lấy hàng 3, 4 và 5 của \texttt{local}. Hàng 5 chính là hàng 4 của ảnh, do rank 1 gửi sang. Thiếu hàng đó thì pixel mép dưới của dải sẽ khác bản tuần tự.
+When rank 0 computes row 4 of \texttt{local}, which is image row 3, the 3\(\times\)3 window reads rows 3, 4 and 5 of \texttt{local}. Row 5 is image row 4, sent by rank 1. Without that row, the bottom edge pixels of the strip would differ from the sequential version.
 
-Khi rank 0 tính hàng 1 của \texttt{local}, tức hàng 0 của ảnh, cửa sổ lấy hàng 0, 1 và 2. Hàng 0 là bản sao hàng 0 của ảnh. Cửa sổ vì vậy thấy hàng trên giống hàng hiện tại, đúng như \texttt{get\_pixel} kéo tọa độ âm về 0.
+When rank 0 computes row 1 of \texttt{local}, which is image row 0, the window reads rows 0, 1 and 2. Row 0 is a copy of image row 0. The window therefore sees the row above as identical to the current row, exactly as \texttt{get\_pixel} clamps negative coordinates to 0.
 
-Rank 1 làm tương tự ở đầu kia. Hàng 0 của nó là hàng 3 của ảnh. Hàng 5 của nó là bản sao hàng 7. Pixel ra được ghi vào \texttt{local\_edge}, chỉ gồm 4 hàng sở hữu, không gồm ghost. \texttt{MPI\_Gatherv} đặt 4 hàng của rank 0 vào trước, 4 hàng của rank 1 vào sau. Ảnh ghép lại đủ 8 hàng.
+Rank 1 does the same at the other end. Its row 0 is image row 3. Its row 5 is a copy of image row 7. Output pixels are written to \texttt{local\_edge}, which holds only the 4 owned rows, not the ghosts. \texttt{MPI\_Gatherv} places the 4 rows of rank 0 first and the 4 rows of rank 1 after them. The merged image has all 8 rows.
 
-Cột không bị cắt. Process nào giữ một hàng thì giữ đủ \(W\) pixel của hàng đó. Hàng xóm trái và phải của một pixel vẫn nằm trong cùng process, nên không có ghost theo cột. Ở cột 0, \texttt{get\_pixel} vẫn tự kéo về cột 0, như bản tuần tự.
+Columns are not split. A process that holds a row holds all \(W\) pixels of it. The left and right neighbours of a pixel are always in the same process, so there are no column ghosts. At column 0, \texttt{get\_pixel} still clamps to column 0, as in the sequential version.
 
-Hai bản gọi cùng \texttt{sobel\_pixel}, cùng mặt nạ, cùng cách cắt phần lẻ, cùng cách xử lý mép. Ghost trên đây là cách đưa đủ chín pixel vào hàm đó khi chín pixel không còn nằm trong một process.
+Both versions call the same \texttt{sobel\_pixel}, with the same masks, the same truncation and the same edge handling. The ghost rows are simply the way to give that function all nine pixels when they are no longer inside one process.

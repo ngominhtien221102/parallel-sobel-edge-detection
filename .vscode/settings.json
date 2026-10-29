@@ -1,5 +1,5 @@
 {
-    // Project viet bang C: coi file .h la C (mac dinh VS Code coi .h la C++)
+    // The project is written in C: treat .h files as C (VS Code defaults to C++)
     "files.associations": {
         "*.h": "c"
     }

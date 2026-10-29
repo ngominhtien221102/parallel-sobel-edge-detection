@@ -5,9 +5,9 @@
 \usepackage{setspace}
 \usepackage{indentfirst}
 \usepackage{amsmath}
-\usepackage[T5]{fontenc}
+\usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage[vietnamese]{babel}
+\usepackage[english]{babel}
 \usepackage{booktabs}
 \usepackage{listings}
 \usepackage{xcolor}
@@ -40,7 +40,7 @@
     colorlinks=true,
     linkcolor=blue,
     urlcolor=cyan,
-    pdftitle={Phat hien bien Sobel: ban tuan tu va ban MPI},
+    pdftitle={Sobel Edge Detection: Sequential and MPI Versions},
     pdfpagemode=FullScreen
 }
 \onehalfspacing
@@ -76,20 +76,32 @@
     \vspace{0.1cm}
 
     \begin{Large}
-    \textbf{Phát hiện biên ảnh bằng toán tử Sobel\\
-    Bản tuần tự và bản MPI}
+    \textbf{Image Edge Detection with the Sobel Operator\\
+    Sequential and MPI Versions}
     \end{Large}
     \rule{\linewidth}{1pt}
     \begin{center}
         \begin{large}
-        \textbf{Lecturer:} [Lecturer]\\[0.2cm]
-        \textbf{Author:}\\[0.15cm]
+        \textbf{Lecturer:} Ph.D. Vu Van Thieu \\[0.2cm]        
+        \textbf{Authors:}\\[0.15cm]
         \begin{tabular}{lcl}
-            \textbf{[Name]} & [Student ID] & [Email] \\
+            \textbf{Nguyen Phu Luong} & 20261217M & Luong.NP261217M@sis.hust.edu.vn \\
+            \textbf{Ngo Minh Tien} & 20261212M & Tien.NM261212M@sis.hust.edu.vn \\
+            \textbf{Ho Xuan Khoa} & 20261257M & Khoa.HX261257M@sis.hust.edu.vn \\
         \end{tabular}
         \end{large}
     \end{center}
     \rule{\linewidth}{1pt}
+
+    \vspace{0.3cm}
+    {\large\textbf{Contributions}}\\[0.2cm]
+    \begin{tabular}{@{}p{0.27\linewidth}p{0.66\linewidth}@{}}
+        \toprule
+        \textbf{Nguyen Phu Luong} & Proposed the project topic, built the interactive browser demo and the benchmark pipeline, delivered the demo presentation and wrote the report. \\
+        \textbf{Ngo Minh Tien} & Designed and implemented the sequential and MPI versions of the Sobel algorithm, delivered the MPI presentation. \\
+        \textbf{Ho Xuan Khoa} & Designed the presentation slides and speaking script. \\
+        \bottomrule
+    \end{tabular}
 \end{center}
 
 \newpage

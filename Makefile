@@ -1,7 +1,7 @@
-# Makefile - moi chuong trinh chi la 1 file nguon + 2 header trong include/
+# Makefile - each program is a single source file + 2 headers in include/
 #
 #   make        -> sobel_seq, sobel_mpi, resize, compare   (WSL / Linux)
-#   make clean  -> xoa thu muc bin/
+#   make clean  -> remove the bin/ folder
 
 CFLAGS = -O2 -Wall -Iinclude
 HEADERS = include/sobel.h include/image_io.h

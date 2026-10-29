@@ -1,6 +1,5 @@
-// Thuật toán Sobel. File này không bấm giờ và không đụng tới trang web.
-// Bản tuần tự đi hết từng pixel. Bản song song cắt ảnh theo hàng,
-// mỗi phần thêm một hàng trên và một hàng dưới.
+// Sobel algorithm, no timing. Used by the page and by the workers.
+// Parallel version: row strips with one ghost row above and below, like the MPI version.
 
 function getPixel(img, w, h, x, y) {
   if (x < 0) x = 0;
@@ -58,68 +57,18 @@ function computeStrip(local, w, rows) {
   return edge;
 }
 
-if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
-  self.onmessage = function (e) {
-    const edge = computeStrip(e.data.local, e.data.W, e.data.rows);
-    self.postMessage(edge, [edge.buffer]);
-  };
-} else {
-  const sobelScriptUrl = document.currentScript.src;
-
-  function askWorker(worker, local, w, rows) {
-    return new Promise(function (resolve, reject) {
-      worker.onmessage = function (e) { resolve(e.data); };
-      worker.onerror = function () { reject(new Error("Luồng song song bị lỗi")); };
-      worker.postMessage({ local: local, W: w, rows: rows }, [local.buffer]);
-    });
+function toGray(rgba, pixelCount) {
+  const gray = new Uint8Array(pixelCount);
+  for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
+    gray[p] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000 | 0;
   }
-
-  function Parallel(partCount) {
-    this.partCount = partCount;
-    this.workers = [];
-    for (let p = 0; p < partCount; p++) this.workers.push(new Worker(sobelScriptUrl));
-  }
-
-  Parallel.prototype.run = function (gray, w, h) {
-    const jobs = [];
-    let y0 = 0;
-    for (let p = 0; p < this.partCount; p++) {
-      const rows = rowsOf(h, this.partCount, p);
-      if (rows === 0) {
-        jobs.push(Promise.resolve(new Uint8Array(0)));
-        continue;
-      }
-      const local = buildLocal(gray, w, y0, rows, p === 0, p === this.partCount - 1);
-      jobs.push(askWorker(this.workers[p], local, w, rows));
-      y0 += rows;
-    }
-    return Promise.all(jobs).then(function (pieces) {
-      const edge = new Uint8Array(w * h);
-      let offset = 0;
-      for (let i = 0; i < pieces.length; i++) {
-        edge.set(pieces[i], offset);
-        offset += pieces[i].length;
-      }
-      return edge;
-    });
-  };
-
-  Parallel.prototype.close = function () {
-    this.workers.forEach(function (worker) { worker.terminate(); });
-    this.workers = [];
-  };
-
-  function toGray(rgba, pixelCount) {
-    const gray = new Uint8Array(pixelCount);
-    for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
-      gray[p] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000 | 0;
-    }
-    return gray;
-  }
-
-  window.Sobel = {
-    sequential: sobelSequential,
-    Parallel: Parallel,
-    toGray: toGray
-  };
+  return gray;
 }
+
+self.Sobel = {
+  sequential: sobelSequential,
+  buildLocal: buildLocal,
+  rowsOf: rowsOf,
+  computeStrip: computeStrip,
+  toGray: toGray
+};

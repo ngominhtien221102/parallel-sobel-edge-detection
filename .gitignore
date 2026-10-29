@@ -1,11 +1,19 @@
-# File bien dich
+# Build output
 bin/
 
-# Anh tam / anh ket qua sinh ra khi chay (tao lai duoc bat ky luc nao)
+# Temporary / result images created at run time (can be regenerated at any time)
 tmp/
 data/
 output/
 
-# File tam khac
+# Other temporary files
 *.bak
 *.zip
+.DS_Store
+
+# LaTeX build artifacts
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.synctex.gz

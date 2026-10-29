@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sobel — tuần tự rồi song song</title>
+<title>Sobel — sequential vs. parallel</title>
 <style>
   html { color-scheme: light; background: #f3f0e8; }
   body {
@@ -93,6 +93,13 @@
   #summary:empty, #metrics:empty { display: none; }
   #metrics ul { margin: 8px 0 0; padding-left: 1.2rem; }
   #metrics li { margin: 6px 0; }
+  #metrics h2 { font-size: 1.05rem; margin: 18px 0 4px; }
+  #metrics h2:first-child { margin-top: 4px; }
+  #metrics table { margin-top: 8px; font-size: 0.92rem; }
+  #metrics tfoot td { font-weight: 600; background: #f7f4ee; }
+  .formula { font-family: ui-monospace, Menlo, monospace; font-size: 0.9rem; }
+  .note { color: #4d4a44; font-size: 0.9rem; margin: 6px 0 0; }
+  .warn { color: #8a4b00; }
   .outs { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
   [hidden] { display: none !important; }
   figure {
@@ -108,33 +115,36 @@
 </style>
 </head>
 <body>
-<h1>Phát hiện biên Sobel</h1>
-<p class="lead">Chọn một ảnh, nhập số lần lặp, rồi bấm Chạy. Máy tính bản tuần tự trước. Xong hết lần tuần tự mới chạy bản song song.</p>
+<h1>Sobel edge detection</h1>
+<p class="lead">Pick an image and press Run. The sequential version runs first, then the parallel one.</p>
 
 <div class="panel">
   <div class="file-row">
-    <label>Ảnh<input id="file" type="file" accept="image/*"></label>
-    <button type="button" id="sample">Dùng ảnh mèo của project</button>
+    <label>Image<input id="file" type="file" accept="image/*"></label>
+    <button type="button" id="sample">Use the project's cat image</button>
   </div>
   <p id="meta"></p>
-  <img id="preview" alt="Ảnh đã chọn">
+  <img id="preview" alt="Selected image">
 
   <div class="fields">
-    <label>Số lần lặp<input id="repeats" type="number" min="1" max="20" value="5"></label>
-    <label>Số phần chia song song<input id="parts" type="number" min="1" max="16" value="4"></label>
+    <label>Warm-up runs<input id="warmup" type="number" min="0" max="50" value="10"></label>
+    <label>Iterations<input id="repeats" type="number" min="1" max="20" value="5"></label>
+    <label>Parallel workers (N)<input id="parts" type="number" min="1" max="16" value="4"></label>
   </div>
-  <p class="hint">Ảnh bị cắt theo hàng. Mỗi phần giữ thêm một hàng phía trên và một hàng phía dưới, giống bản MPI. Phần song song chạy bằng luồng của trình duyệt, trên Windows và macOS đều được.</p>
+  <p class="hint">The image is split into row strips with one ghost row above and below, like the MPI version. Each strip runs in a Web Worker.</p>
+  <p class="hint">Warm-up runs are not timed (they let the JS engine optimize the code). Keep the tab visible while running.</p>
+  <p class="hint" id="clock-info"></p>
 
-  <button type="button" id="run" disabled>Chạy</button>
+  <button type="button" id="run" disabled>Run</button>
   <p id="status" aria-live="polite"></p>
 </div>
 
 <table id="times" hidden>
   <thead>
     <tr>
-      <th>Lần</th>
-      <th>Tuần tự (ms)</th>
-      <th>Song song (ms)</th>
+      <th>Run</th>
+      <th>Sequential (ms)</th>
+      <th>Parallel (ms)</th>
     </tr>
   </thead>
   <tbody></tbody>
@@ -143,16 +153,17 @@
 <div id="metrics" hidden></div>
 <div class="outs" id="outs" hidden>
   <figure>
-    <figcaption>Ảnh biên tuần tự</figcaption>
+    <figcaption>Sequential edge map</figcaption>
     <canvas id="out-seq"></canvas>
   </figure>
   <figure>
-    <figcaption>Ảnh biên song song</figcaption>
+    <figcaption>Parallel edge map</figcaption>
     <canvas id="out-par"></canvas>
   </figure>
 </div>
 
-<script src="sobel.js?v=4"></script>
+<script src="sobel.js?v=5"></script>
+<script src="parallel.js?v=5"></script>
 <script>
 const fileInput = document.getElementById("file");
 const sampleBtn = document.getElementById("sample");
@@ -189,8 +200,30 @@ function mean(xs) {
   return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length;
 }
 
-function fmt(ms) {
-  return ms.toFixed(1);
+function fmt(ms, digits) {
+  return ms.toFixed(digits == null ? 1 : digits);
+}
+
+function timerResolution() {
+  let best = Infinity;
+  for (let i = 0; i < 20; i++) {
+    const a = performance.now();
+    let b = a;
+    while (b === a) b = performance.now();
+    best = Math.min(best, b - a);
+  }
+  return best;
+}
+
+function showClockInfo() {
+  const el = document.getElementById("clock-info");
+  const res = timerResolution();
+  if (self.crossOriginIsolated) {
+    el.textContent = "Timer resolution: " + fmt(res * 1000, 0) + " µs";
+  } else {
+    el.innerHTML = "<span class=\"warn\">Timer resolution: " + fmt(res * 1000, 0) +
+      " µs. Run <code>python3 demo/serve.py</code> for a finer timer.</span>";
+  }
 }
 
 function drawEdge(canvas, edge) {
@@ -224,19 +257,104 @@ function renderTable(seqTimes, parTimes, repeats) {
   table.hidden = false;
 }
 
-function renderMetrics(N, tSeq, tPar) {
+// Per-worker time split, summed over workers: N * T_par = compute + all overhead parts.
+function breakdown(timing) {
+  const parts = timing.parts;
+  const N = parts.length;
+  const computes = parts.map(function (p) { return p.sentAt - p.receivedAt; });
+  const cMax = Math.max.apply(null, computes);
+  const r = {
+    T: timing.finishedAt - timing.startedAt,
+    scatter: 0, send: 0, compute: 0, ret: 0, imbalance: 0, sync: 0,
+    gather: N * (timing.finishedAt - timing.lastReturnedAt),
+    cMax: cMax,
+    messages: 0
+  };
+  parts.forEach(function (p, i) {
+    r.scatter += p.postedAt - timing.startedAt;
+    r.send += p.receivedAt - p.postedAt;
+    r.compute += computes[i];
+    r.ret += p.returnedAt - p.sentAt;
+    const wait = timing.lastReturnedAt - p.returnedAt;
+    const imbalance = Math.min(wait, cMax - computes[i]);
+    r.imbalance += imbalance;
+    r.sync += wait - imbalance;
+    if (p.edge.length > 0) r.messages += 2;
+  });
+  return r;
+}
+
+function averageOf(items) {
+  const out = {};
+  Object.keys(items[0]).forEach(function (k) {
+    out[k] = mean(items.map(function (x) { return x[k]; }));
+  });
+  return out;
+}
+
+function renderMetrics(N, tSeq, tPar, b, latency, management) {
   const S = tSeq / tPar;
   const E = S / N;
+  const To = N * tPar - tSeq;
+  const extra = b.compute - tSeq;
+  const pct = function (x) { return To === 0 ? "—" : (x / To * 100).toFixed(1) + "%"; };
+  const row = function (name, category, total) {
+    return "<tr><td>" + name + "</td><td style=\"text-align:left\">" + category + "</td><td>" +
+      fmt(total, 2) + "</td><td>" + fmt(total / N, 3) + "</td><td>" + pct(total) + "</td></tr>";
+  };
+
+  const tw = (latency.tm - latency.ts) / latency.m;
+  const bandwidth = tw > 0 ? (1 / tw) / 1e6 : null;
+  const inRun = b.messages > 0 ? (b.send + b.ret) / b.messages : 0;
+
   metricsEl.hidden = false;
   metricsEl.innerHTML =
-    "<strong>Đọc kết quả</strong>" +
+    "<h2>1. Speedup and efficiency</h2>" +
     "<ul>" +
-    "<li><strong>Gia tốc = " + S.toFixed(2) + "×</strong> — " +
-    "bản song song nhanh hơn bản tuần tự khoảng " + S.toFixed(2) + " lần " +
-    "(thời gian tuần tự ÷ thời gian song song).</li>" +
-    "<li><strong>Hiệu suất = " + (E * 100).toFixed(0) + "%</strong> — " +
-    "mức tận dụng " + N + " phần chia. 100% là lý tưởng " +
-    "(gia tốc ÷ số phần).</li>" +
+    "<li><strong>Speedup S(N) = T<sub>serial</sub> / T<sub>parallel</sub>(N) = " +
+      fmt(tSeq, 2) + " / " + fmt(tPar, 2) + " = " + S.toFixed(2) + "×</strong></li>" +
+    "<li><strong>Efficiency E(N) = S(N) / N = " + (E * 100).toFixed(1) + "%</strong> " +
+      "(100% is ideal).</li>" +
+    "</ul>" +
+
+    "<h2>2. Parallel latency: T<sub>comm</sub> = t<sub>s</sub> + m / B</h2>" +
+    "<ul>" +
+    "<li><strong>t<sub>s</sub> = " + fmt(latency.ts, 4) + " ms</strong>: empty message, ping-pong with worker 0 (" +
+      latency.iterations + " round trips).</li>" +
+    "<li><strong>B = " + (bandwidth == null ? "n/a" : fmt(bandwidth, 2) + " GB/s") +
+      "</strong>, t<sub>w</sub> = " + (tw > 0 ? fmt(tw * 1e6, 3) + " ns/byte" : "n/a") +
+      ": B = m / (T<sub>comm</sub>(m) - t<sub>s</sub>), m = " + latency.m.toLocaleString("en-US") +
+      " bytes (one strip, copied), T<sub>comm</sub>(m) = " + fmt(latency.tm, 4) + " ms.</li>" +
+    "<li>In the timed runs strips are transferred, not copied: " +
+      "<strong>" + fmt(inRun, 4) + " ms per message</strong> (" + b.messages + " messages per run).</li>" +
+    "</ul>" +
+
+    "<h2>3. Parallel overhead: T<sub>o</sub> = N · T<sub>parallel</sub> - T<sub>serial</sub> = " +
+      N + " · " + fmt(tPar, 2) + " - " + fmt(tSeq, 2) + " = " + fmt(To, 2) + " ms</h2>" +
+    "<p class=\"note\">Summed over all N workers, averaged over the timed runs. Per worker = total / N.</p>" +
+    "<table>" +
+    "<thead><tr><th>Component</th><th style=\"text-align:left\">Category</th>" +
+      "<th>Total (ms)</th><th>Per worker (ms)</th><th>Share of T<sub>o</sub></th></tr></thead>" +
+    "<tbody>" +
+    row("Scatter (build strips)", "Communication", b.scatter) +
+    row("Message page → worker", "Communication", b.send) +
+    row("Message worker → page", "Communication", b.ret) +
+    row("Gather (merge strips)", "Communication", b.gather) +
+    row("Waiting for a slower worker", "Load imbalance", b.imbalance) +
+    row("Other waiting for the last strip", "Synchronization", b.sync) +
+    row("Extra compute (sum of worker compute - T<sub>serial</sub>)", "Contention", extra) +
+    "</tbody>" +
+    "<tfoot><tr><td>Total = T<sub>o</sub></td><td></td><td>" +
+      fmt(b.scatter + b.send + b.ret + b.gather + b.imbalance + b.sync + extra, 2) + "</td><td>" +
+      fmt((b.scatter + b.send + b.ret + b.gather + b.imbalance + b.sync + extra) / N, 3) + "</td><td>100%</td></tr></tfoot>" +
+    "</table>" +
+    "<ul>" +
+    "<li><strong>Thread management</strong> (once, not in T<sub>parallel</sub>): " +
+      "start " + N + " workers " + fmt(management.startup, 2) + " ms, terminate " + fmt(management.terminate, 3) + " ms.</li>" +
+    "<li>Load imbalance ratio (max / mean worker compute): " +
+      fmt(b.cMax, 2) + " / " + fmt(b.compute / N, 2) + " = " + (b.cMax / (b.compute / N)).toFixed(3) + "</li>" +
+    "<li>Check: T<sub>serial</sub> / N + T<sub>o</sub> / N = " + fmt(tSeq / N, 2) + " + " + fmt(To / N, 2) +
+      " = " + fmt(tPar, 2) + " ms</li>" +
     "</ul>";
 }
 
@@ -251,7 +369,7 @@ function setImage(img, label) {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
   gray = Sobel.toGray(ctx.getImageData(0, 0, width, height).data, width * height);
-  meta.textContent = label + " — " + width + " × " + height + " pixel. Ảnh màu được đổi thành xám trước khi tính.";
+  meta.textContent = label + " — " + width + " × " + height + " pixels. Color images are converted to grayscale first.";
   runBtn.disabled = false;
   summary.textContent = "";
   metricsEl.hidden = true;
@@ -260,10 +378,10 @@ function setImage(img, label) {
 }
 
 function loadUrl(url, label) {
-  statusEl.textContent = "Đang mở ảnh…";
+  statusEl.textContent = "Opening image…";
   const img = new Image();
   img.onload = function () { setImage(img, label); statusEl.textContent = ""; };
-  img.onerror = function () { statusEl.textContent = "Không mở được ảnh. Hãy chọn file trên máy."; };
+  img.onerror = function () { statusEl.textContent = "Could not open the image. Please pick a file from your computer."; };
   img.src = url;
 }
 
@@ -279,6 +397,7 @@ sampleBtn.addEventListener("click", function () {
 
 runBtn.addEventListener("click", async function () {
   if (busy || !gray) return;
+  const warmup = readNumber("warmup", 10);
   const repeats = readNumber("repeats", 5);
   const partCount = readNumber("parts", 4);
   busy = true;
@@ -288,15 +407,18 @@ runBtn.addEventListener("click", async function () {
   metricsEl.innerHTML = "";
   const seqTimes = [];
   const parTimes = [];
+  const breakdowns = [];
   renderTable(seqTimes, parTimes, repeats);
 
-  statusEl.textContent = "Tuần tự: lần chạy thử, không tính giờ.";
-  await paint();
-  Sobel.sequential(gray, width, height);
+  for (let i = 0; i < warmup; i++) {
+    statusEl.textContent = "Sequential: warm-up " + (i + 1) + "/" + warmup + ", not timed.";
+    await paint();
+    Sobel.sequential(gray, width, height);
+  }
   let edgeSeq = null;
 
   for (let i = 0; i < repeats; i++) {
-    statusEl.textContent = "Tuần tự: lần " + (i + 1) + "/" + repeats + ".";
+    statusEl.textContent = "Sequential: run " + (i + 1) + "/" + repeats + ".";
     await paint();
     const t0 = performance.now();
     edgeSeq = Sobel.sequential(gray, width, height);
@@ -305,43 +427,65 @@ runBtn.addEventListener("click", async function () {
   }
   drawEdge(canvasSeq, edgeSeq);
 
-  statusEl.textContent = "Song song: lần chạy thử, không tính giờ.";
+  statusEl.textContent = "Parallel: starting " + partCount + " workers.";
   await paint();
-  const parallel = new Sobel.Parallel(partCount);
+  let pool = null;
   let edgePar = null;
+  let latency = null;
+  const management = { startup: 0, terminate: 0 };
   try {
-    await parallel.run(gray, width, height);
-    for (let i = 0; i < repeats; i++) {
-      statusEl.textContent = "Song song: lần " + (i + 1) + "/" + repeats + ".";
+    pool = await ParallelPool.create(partCount);
+    management.startup = pool.startupMs;
+
+    for (let i = 0; i < warmup; i++) {
+      statusEl.textContent = "Parallel: warm-up " + (i + 1) + "/" + warmup + ", not timed.";
       await paint();
-      const t0 = performance.now();
-      edgePar = await parallel.run(gray, width, height);
-      parTimes.push(performance.now() - t0);
+      await pool.run(gray, width, height);
+    }
+    for (let i = 0; i < repeats; i++) {
+      statusEl.textContent = "Parallel: run " + (i + 1) + "/" + repeats + ".";
+      await paint();
+      const result = await pool.run(gray, width, height);
+      edgePar = result.edge;
+      parTimes.push(result.timing.finishedAt - result.timing.startedAt);
+      breakdowns.push(breakdown(result.timing));
       renderTable(seqTimes, parTimes, repeats);
     }
+
+    statusEl.textContent = "Measuring message latency (ping-pong).";
+    await paint();
+    const m = width * (Sobel.rowsOf(height, partCount, 0) + 2);
+    const iterations = 200;
+    await pool.pingPong(0, 20);
+    const ts = await pool.pingPong(0, iterations);
+    await pool.pingPong(m, 5);
+    const tm = await pool.pingPong(m, iterations);
+    latency = { ts: ts, tm: tm, m: m, iterations: iterations };
   } catch (err) {
-    statusEl.textContent = "Lỗi khi chạy song song.";
+    statusEl.textContent = "The parallel run failed.";
     console.error(err);
   } finally {
-    parallel.close();
+    if (pool) management.terminate = pool.close();
   }
 
-  if (edgePar) {
+  if (edgePar && latency) {
     drawEdge(canvasPar, edgePar);
     let diff = 0;
     for (let i = 0; i < edgeSeq.length; i++) if (edgeSeq[i] !== edgePar[i]) diff++;
     const tSeq = mean(seqTimes);
     const tPar = mean(parTimes);
     summary.textContent =
-      "Trung bình tuần tự: " + fmt(tSeq) + " ms. " +
-      "Trung bình song song: " + fmt(tPar) + " ms. " +
-      (diff === 0 ? "Hai ảnh biên khớp nhau." : ("Hai ảnh khác nhau " + diff + " pixel."));
-    renderMetrics(partCount, tSeq, tPar);
-    statusEl.textContent = "Xong.";
+      "Mean sequential: " + fmt(tSeq) + " ms. " +
+      "Mean parallel: " + fmt(tPar) + " ms. " +
+      (diff === 0 ? "Both edge maps match pixel for pixel." : ("The edge maps differ in " + diff + " pixels."));
+    renderMetrics(partCount, tSeq, tPar, averageOf(breakdowns), latency, management);
+    statusEl.textContent = "Done.";
   }
   busy = false;
   runBtn.disabled = false;
 });
+
+showClockInfo();
 </script>
 </body>
 </html>

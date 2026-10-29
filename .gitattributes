@@ -1,7 +1,7 @@
-# Luon dung xuong dong kieu Linux (LF) de script bash chay duoc trong WSL
+# Always use Linux line endings (LF) so the bash scripts run in WSL
 * text=auto eol=lf
 
-# File anh la nhi phan
+# Image files are binary
 *.pgm binary
 *.jpg binary
 *.png binary

@@ -107,6 +107,16 @@ Muốn chạy nhanh với ít cấu hình hơn (khoảng 2 phút):
 SIZES="1024 8192" PROCS="1 2 4 8" bash scripts/benchmark.sh
 ```
 
+Demo trên trình duyệt (`demo/`, tiếng Anh): cùng thuật toán, phần song song chạy bằng Web Worker,
+đo Speedup, Parallel latency (ping-pong, `T_comm = t_s + m/B`) và tách Parallel overhead
+`T_o = N·T_par − T_seq` thành Scatter / message latency / Gather / load imbalance / synchronization / contention:
+
+```bash
+python3 demo/serve.py        # mở http://localhost:8765/demo/
+```
+
+`serve.py` gửi header cross-origin isolation để `performance.now()` có độ phân giải ~5 µs.
+
 ## 5. Các chỉ số đánh giá
 
 | Chỉ số | Công thức | Ý nghĩa |

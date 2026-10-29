@@ -1,29 +1,29 @@
-// sobel_seq.c — Bản tuần tự: MỘT tiến trình tính Sobel cho cả ảnh.
+// sobel_seq.c - Sequential version: ONE process computes Sobel for the whole image.
 //
-// Biên dịch:  gcc -O2 -Iinclude src/sobel_seq.c -o bin/sobel_seq -lm
-// Chạy:       ./bin/sobel_seq input.pgm output.pgm [so_lan_lap]
+// Build:  gcc -O2 -Iinclude src/sobel_seq.c -o bin/sobel_seq -lm
+// Run:    ./bin/sobel_seq input.pgm output.pgm [repeats]
 //
-// Đầu vào:  ảnh xám PGM (P5). Mỗi pixel là 1 byte, từ 0 đến 255.
-// Đầu ra:   ảnh PGM cùng kích thước. Pixel càng sáng thì biên càng mạnh.
-// Công thức nằm ở sobel_pixel() trong include/sobel.h:
-// mỗi pixel ra chỉ nhìn ô 3x3 quanh nó, không cần pixel ra nào khác.
-#define _POSIX_C_SOURCE 199309L   // để dùng clock_gettime() / CLOCK_MONOTONIC
+// Input:  grayscale PGM image (P5). Each pixel is 1 byte, from 0 to 255.
+// Output: PGM image of the same size. The brighter the pixel, the stronger the edge.
+// The formula is in sobel_pixel() in include/sobel.h:
+// each output pixel only looks at the 3x3 window around it, no other output pixel.
+#define _POSIX_C_SOURCE 199309L   // for clock_gettime() / CLOCK_MONOTONIC
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include "image_io.h"
 #include "sobel.h"
 
-// Lấy thời điểm hiện tại, đơn vị mili giây.
-// CLOCK_MONOTONIC chỉ tăng, không bị chỉnh giờ hệ thống làm nhảy số.
+// Current time in milliseconds.
+// CLOCK_MONOTONIC only moves forward, system clock changes do not make it jump.
 double now_ms() {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
 }
 
-// Tính ảnh biên. img không bị sửa. Kết quả ghi vào edge, cùng số pixel.
-// y đi từ hàng trên xuống hàng dưới. Trong mỗi hàng, x đi từ trái sang phải.
+// Compute the edge image. img is not modified. The result goes into edge, same pixel count.
+// y goes from the top row to the bottom row. Within each row, x goes left to right.
 void sobel_image(const unsigned char *img, unsigned char *edge, int W, int H) {
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++)
@@ -31,35 +31,35 @@ void sobel_image(const unsigned char *img, unsigned char *edge, int W, int H) {
 }
 
 int main(int argc, char *argv[]) {
-    // Cần ít nhất: tên chương trình, file vào, file ra.
+    // Needs at least: program name, input file, output file.
     if (argc < 3) {
         printf("Cach dung: %s input.pgm output.pgm [so_lan_lap]\n", argv[0]);
         return 1;
     }
-    // Số lần lặp khi bấm giờ. Bỏ trống thì lấy 5.
+    // Number of timed iterations. Defaults to 5.
     int repeats = (argc > 3) ? atoi(argv[3]) : 5;
 
-    // Bước 1 — Đọc cả ảnh vào bộ nhớ. W, H được hàm đọc điền vào.
+    // Step 1 - Read the whole image into memory. read_pgm fills in W and H.
     int W, H;
     unsigned char *img = read_pgm(argv[1], &W, &H);
     if (img == NULL) return 1;
     unsigned char *edge = (unsigned char *) malloc((size_t) W * H);
 
-    // Bước 2 — Tính biên.
-    // Lần gọi đầu không bấm giờ: máy còn lạnh (cache, lần cấp phát đầu).
+    // Step 2 - Compute the edges.
+    // The first call is not timed: the machine is still cold (cache, first allocation).
     sobel_image(img, edge, W, H);
     double start = now_ms();
     for (int r = 0; r < repeats; r++)
         sobel_image(img, edge, W, H);
-    double t = (now_ms() - start) / repeats;   // trung bình một lần tính
+    double t = (now_ms() - start) / repeats;   // average time of one pass
 
     printf("[Sequential] Anh %dx%d: %.3f ms\n", W, H, t);
-    // Dòng cho script benchmark. Bản tuần tự không gửi tin cho ai,
-    // nên thời gian trao đổi (số cuối) là 0. Hai số ms bằng nhau:
-    // tổng thời gian = thời gian tính.
+    // Line for the benchmark script. The sequential version sends no messages,
+    // so the communication time (last number) is 0. The two ms values are equal:
+    // total time = compute time.
     printf("CSV,seq,1,%d,%d,%.4f,%.4f,0\n", W, H, t, t);
 
-    // Bước 3 — Ghi ảnh của lần tính cuối. Mọi lần tính cùng một kết quả.
+    // Step 3 - Write the image of the last pass. Every pass gives the same result.
     write_pgm(argv[2], edge, W, H);
     free(img);
     free(edge);

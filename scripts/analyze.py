@@ -1,20 +1,20 @@
-"""analyze.py - Doc file CSV benchmark, tinh Speedup / Efficiency / Overhead va in bang ket qua.
+"""analyze.py - Read the benchmark CSV, compute Speedup / Efficiency / Overhead and print the result tables.
 
-Cach dung:  python3 scripts/analyze.py results/benchmark.csv
+Usage:  python3 scripts/analyze.py results/benchmark.csv
 
-Cong thuc:
-    Speedup      S = T_seq / T_song_song
-    Efficiency   E = S / p                  (p = so process MPI)
+Formulas:
+    Speedup      S = T_seq / T_parallel
+    Efficiency   E = S / p                  (p = number of MPI processes)
     Overhead       = T_total - T_compute    (= Scatter + Halo + Gather)
-    Weak scaling E = T(1 process) / T(p process), moi process xu ly cung so pixel
-Neu co thu vien matplotlib (pip install matplotlib) thi ve them bieu do vao thu muc results/.
+    Weak scaling E = T(1 process) / T(p processes), every process handles the same number of pixels
+If matplotlib is installed (pip install matplotlib), charts are also saved to results/.
 """
 import csv
 import sys
 
 csv_file = sys.argv[1] if len(sys.argv) > 1 else "results/benchmark.csv"
 
-# ---------- Doc CSV ----------
+# ---------- Read the CSV ----------
 rows = []
 for r in csv.DictReader(open(csv_file)):
     rows.append({
@@ -27,13 +27,13 @@ for r in csv.DictReader(open(csv_file)):
         "correct": r["correct"] == "1",
     })
 
-# Thoi gian tuan tu cua tung kich thuoc anh
+# Sequential time for each image size
 t_seq = {r["size"]: r["total"] for r in rows if r["version"] == "seq"}
 
 mpi = [r for r in rows if r["version"] == "mpi"]
 weak = [r for r in rows if r["version"] == "mpi_weak"]
 
-# ---------- Tinh dung ----------
+# ---------- Correctness ----------
 print("TINH DUNG:", "moi ket qua KHOP 100% voi ban tuan tu" if all(r["correct"] for r in rows)
       else "CO KET QUA SAI (xem cot correct trong file CSV)")
 
@@ -55,7 +55,7 @@ if weak:
         r["efficiency"] = weak[0]["total"] / r["total"] * 100
         print(f"p = {r['p']:>2}   anh {r['size']:<11}  T = {r['total']:7.1f} ms   Efficiency = {r['efficiency']:5.1f}%")
 
-# ---------- Ve bieu do ----------
+# ---------- Charts ----------
 try:
     import matplotlib
     matplotlib.use("Agg")

@@ -1,43 +1,43 @@
-\section{Bản tuần tự chạy như thế nào}
+\section{How the sequential version works}
 \label{sec:seq}
 
-Bản tuần tự là \texttt{src/sobel\_seq.c}. Một tiến trình làm hết. Không có tiến trình nào khác, và không có tin nhắn.
+The sequential version is \texttt{src/sobel\_seq.c}. One process does all the work. There are no other processes and no messages.
 
-Lệnh chạy là
+The command is
 \begin{lstlisting}[language=sh,numbers=none]
 ./bin/sobel_seq input.pgm output.pgm 10
 \end{lstlisting}
-Số \texttt{10} là số lần lặp khi bấm giờ. Nếu bỏ số này, chương trình tự lấy 5. Ảnh ghi ra file là kết quả của lần tính cuối. Mọi lần tính cùng một ảnh vào thì ra cùng một ảnh.
+\texttt{10} is the number of timed iterations. If it is omitted, the program uses 5. The image written to the file is the result of the last iteration. Every iteration on the same input gives the same output.
 
-\subsection{Ba bước của cả chương trình}
+\subsection{The three steps of the program}
 
 \begin{enumerate}
-    \item Đọc file. \texttt{read\_pgm} mở \texttt{input.pgm}, lấy chiều rộng \(W\) và chiều cao \(H\), rồi đọc \(W \times H\) byte vào mảng \texttt{img}. Nếu file không mở được hoặc thiếu byte, chương trình dừng. Mảng \texttt{edge} được cấp cùng số byte, ban đầu chưa có nghĩa.
-    \item Tính biên. Hàm \texttt{sobel\_image} đi hết ảnh. Xong một lần, chương trình gọi lại hàm này đúng số lần được yêu cầu để lấy thời gian trung bình. Đồng hồ chỉ bọc các lần lặp đó. Việc đọc file và ghi file nằm ngoài đồng hồ.
-    \item Ghi file. \texttt{write\_pgm} ghi header \texttt{P5}, \(W\), \(H\), \texttt{255}, rồi ghi nguyên mảng \texttt{edge}. Sau đó hai mảng được giải phóng.
+    \item Read the file. \texttt{read\_pgm} opens \texttt{input.pgm}, reads the width \(W\) and height \(H\), then reads \(W \times H\) bytes into the array \texttt{img}. If the file cannot be opened or is missing bytes, the program stops. The array \texttt{edge} is allocated with the same number of bytes and has no meaningful content yet.
+    \item Compute the edges. \texttt{sobel\_image} walks over the whole image. After one untimed call, the program calls it again the requested number of times to get the average time. The timer only covers those iterations. Reading and writing the file are outside the timer.
+    \item Write the file. \texttt{write\_pgm} writes the \texttt{P5} header, \(W\), \(H\), \texttt{255}, then the whole \texttt{edge} array. Both arrays are then freed.
 \end{enumerate}
 
-\subsection{Một pixel được tính ra sao}
+\subsection{How one pixel is computed}
 
-Vòng lặp đi từ hàng trên xuống hàng dưới. Trong mỗi hàng, nó đi từ cột trái sang cột phải. Với ảnh mèo, hàng \(y\) chạy từ 0 đến 1{,}597 và cột \(x\) chạy từ 0 đến 1{,}599.
+The loop goes from the top row to the bottom row. Within each row it goes from the left column to the right column. For the cat image, row \(y\) runs from 0 to 1{,}597 and column \(x\) from 0 to 1{,}599.
 
-\begin{lstlisting}[caption={Vòng lặp của bản tuần tự.}]
+\begin{lstlisting}[caption={The loop of the sequential version.}]
 for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++)
         edge[y * W + x] = sobel_pixel(img, W, H, x, y);
 \end{lstlisting}
 
-\texttt{sobel\_pixel} làm bốn việc, luôn theo thứ tự này.
+\texttt{sobel\_pixel} does four things, always in this order.
 
 \begin{enumerate}
-    \item Lấy chín pixel. Với mỗi ô \((j,i)\) của mặt nạ, \(j\) và \(i\) chạy từ 0 đến 2, chương trình đọc ảnh vào tại cột \(x+j-1\) và hàng \(y+i-1\). Hàm \texttt{get\_pixel} sửa tọa độ trước khi đọc: cột âm thành cột 0, cột từ \(W\) trở lên thành cột \(W-1\), và làm vậy với hàng.
-    \item Nhân và cộng. Pixel vừa đọc được nhân với ô tương ứng của \(G_x\) rồi cộng vào \(G_x\). Cùng pixel đó nhân với ô của \(G_y\) rồi cộng vào \(G_y\).
-    \item Lấy độ lớn. Chương trình tính \(\sqrt{G_x^2+G_y^2}\) bằng số thực, rồi cắt bỏ phần lẻ.
-    \item Cắt trần. Nếu số vừa được còn lớn hơn 255 thì ghi 255. Byte đó được cất vào \texttt{edge} tại đúng \((x,y)\).
+    \item Read nine pixels. For each mask cell \((j,i)\), with \(j\) and \(i\) from 0 to 2, the program reads the input at column \(x+j-1\) and row \(y+i-1\). \texttt{get\_pixel} fixes the coordinates first: a negative column becomes column 0, a column of \(W\) or more becomes column \(W-1\), and the same for rows.
+    \item Multiply and add. The pixel is multiplied by the matching cell of \(G_x\) and added to \(G_x\). The same pixel is multiplied by the cell of \(G_y\) and added to \(G_y\).
+    \item Take the magnitude. The program computes \(\sqrt{G_x^2+G_y^2}\) in floating point, then drops the fractional part.
+    \item Clamp. If the result is still above 255, it writes 255. The byte is stored in \texttt{edge} at \((x,y)\).
 \end{enumerate}
 
-Lấy lại ô ở cột 920, hàng 800. Chín lần đọc nằm trọn trong ảnh, nên \texttt{get\_pixel} không phải kéo về mép. \(G_x=-239\), \(G_y=-53\), căn là 244{,}806, byte ghi vào \texttt{edge} là 244. Pixel kế bên, cột 921 cùng hàng 800, được tính sau đó, bằng chín pixel của riêng nó. Nó không dùng số 244 vừa ghi.
+Take the pixel at column 920, row 800 again. All nine reads are inside the image, so \texttt{get\_pixel} does not clamp anything. \(G_x=-239\), \(G_y=-53\), the square root is 244.806, and the byte written to \texttt{edge} is 244. The next pixel, column 921 on row 800, is computed afterwards from its own nine pixels. It does not use the 244 just written.
 
-Ở góc \((0,0)\), lần đọc hàng \(-1\) và cột \(-1\) bị kéo về \((0,0)\). Chín ô đều bằng 207. Byte ghi ra là 0.
+At the corner \((0,0)\), the reads at row \(-1\) and column \(-1\) are clamped to \((0,0)\). All nine cells are 207. The output byte is 0.
 
-Hết \(H\) hàng thì \texttt{edge} đủ pixel. Bản tuần tự không chia việc, không chờ ai, và không ghép mảng. Thứ tự trái sang phải, trên xuống dưới chỉ là cách đi trong một vòng lặp. Đổi thứ tự pixel cũng ra cùng một file, vì các pixel ra không phụ thuộc nhau.
+After \(H\) rows, \texttt{edge} is complete. The sequential version does not split work, does not wait for anyone and does not merge arrays. Left to right, top to bottom is just the order of one loop. Any other pixel order produces the same file, because the output pixels are independent.

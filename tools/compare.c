@@ -1,6 +1,6 @@
-// compare.c - Kiem tra tinh dung: so sanh 2 anh PGM tung pixel
-// Cach dung: ./bin/compare anh_chuan.pgm anh_can_kiem_tra.pgm
-// Ket qua tra ve: 0 = giong het nhau, 1 = khac nhau
+// compare.c - Correctness check: compare 2 PGM images pixel by pixel
+// Usage: ./bin/compare reference.pgm image_to_check.pgm
+// Exit code: 0 = identical, 1 = different
 #include <stdio.h>
 #include <stdlib.h>
 #include "image_io.h"
@@ -19,7 +19,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    // Dem so pixel khac nhau
+    // Count the differing pixels
     long total = (long) W1 * H1, diff = 0;
     for (long i = 0; i < total; i++)
         if (a[i] != b[i]) diff++;
